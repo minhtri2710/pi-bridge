@@ -1,0 +1,30 @@
+{
+  "name": "pi-bridge",
+  "version": "1.0.0",
+  "description": "Route signed GitHub owner requests to opted-in local Pi sessions.",
+  "type": "module",
+  "keywords": [
+    "pi-package"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "scripts": {
+    "test": "node --test *.test.ts",
+    "typecheck": "tsc -p ."
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": ">=1.10.0"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@types/node": "^22.20.7",
+    "typescript": "^7.0.2"
+  }
+}

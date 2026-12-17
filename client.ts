@@ -1,0 +1,49 @@
+import { spawn } from "node:child_process";
+import { lstatSync } from "node:fs";
+import { request } from "node:http";
+import { join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+import type { Identity, Operation, Response } from "./queue.ts";
+
+export function client(dir: string, session: string, cwd: string) {
+  const stat = lstatSync(dir);
+  if (!stat.isDirectory() || stat.uid !== process.getuid?.() || stat.mode & 0o077) throw new Error("Use a private bridge directory (chmod 700)");
+  const socketPath = join(dir, "bridge.sock");
+  if (Buffer.byteLength(socketPath) > 103) throw new Error("Bridge socket path too long");
+  const who: Identity = { session, connection: crypto.randomUUID(), cwd };
+  function send(action: Operation) {
+    return new Promise<Response>((resolve, reject) => {
+      const req = request({ socketPath, path: "/v1", method: "POST", agent: false }, res => {
+        let body = "";
+        res.setEncoding("utf8");
+        res.on("data", chunk => { body += chunk; });
+        res.on("error", reject);
+        res.on("end", () => {
+          if (res.statusCode !== 200) return reject(new Error(body));
+          try { resolve(JSON.parse(body)); } catch (e) { reject(e); }
+        });
+      });
+      req.setTimeout(3000, () => req.destroy(new Error("Bridge timeout")));
+      req.on("error", reject);
+      req.end(JSON.stringify({ who, action }));
+    });
+  }
+  return async (action: Operation) => {
+    for (let attempt = 0; ; attempt++) {
+      try { return await send(action); }
+      catch (e: any) {
+        if (!["ENOENT", "ECONNREFUSED"].includes(e.code) || action.op === "close") throw e;
+        if (attempt >= 30) throw new Error("Bridge did not start. Check github.json, permissions and loopback port.");
+        if (!attempt) {
+          const child = spawn(process.execPath, [fileURLToPath(new URL("./daemon.ts", import.meta.url)), dir], {
+            cwd: dir, detached: true, stdio: "ignore", env: {},
+          });
+          child.unref();
+          await new Promise<void>((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); });
+        }
+        await wait(100);
+      }
+    }
+  };
+}

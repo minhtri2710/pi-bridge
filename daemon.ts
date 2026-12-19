@@ -7,6 +7,10 @@ import { queue } from "./queue.ts";
 
 process.umask(0o077);
 const dir = process.argv[2];
+if (!dir || dir.includes("\0")) {
+  console.error("Usage: daemon.ts <dir>");
+  process.exit(1);
+}
 const settings = config(dir);
 const socket = join(dir, "bridge.sock");
 // An OS-released lock also covers removing a stale socket after a crash.
@@ -23,9 +27,13 @@ let last = Date.now();
 const ipc = createServer(async (req, res) => {
   if (req.method !== "POST" || req.url !== "/v1") return res.writeHead(404).end();
   try {
-    let body = "";
+    let body = "", size = 0;
     req.setEncoding("utf8");
-    for await (const part of req) { body += part; if (body.length > 65536) throw new Error("Request too large"); }
+    for await (const part of req) {
+      size += Buffer.byteLength(part, "utf8");
+      if (size > 65536) throw new Error("Request too large");
+      body += part;
+    }
     const { who, action } = JSON.parse(body);
     const result = store.command(who, action);
     last = Date.now();
@@ -46,18 +54,38 @@ try { if (lstatSync(socket).isSocket()) unlinkSync(socket); }
 catch (e: any) { if (e.code !== "ENOENT") throw e; }
 await listen(ipc, socket);
 let posting = false;
+let stopping = false;
+let closed = false;
+let stopPromise: Promise<void> | undefined;
+const cleanup = () => {
+  if (closed) return;
+  closed = true;
+  store.close();
+  lock.close();
+};
 const timer = setInterval(async () => {
-  if (posting) return;
+  if (posting || stopping) return;
   if (!store.expire() && Date.now() - last > 60_000) { await stop(); return; }
   posting = true;
   try { await store.flush((job, answer) => reply(settings, job, answer)); }
   catch { /* history records an uncertain POST; do not repeat it */ }
-  finally { posting = false; }
+  finally {
+    posting = false;
+    if (stopping) cleanup();
+  }
 }, 500);
-async function stop() {
+timer.unref?.();
+function stop() {
+  if (stopPromise) return stopPromise;
+  stopping = true;
   clearInterval(timer);
-  await Promise.all([hook, ipc].map(server => new Promise(resolve => server.close(resolve))));
-  if (!posting) { store.close(); lock.close(); }
+  stopPromise = Promise.all([hook, ipc].map(server => new Promise<void>(resolve => {
+    server.close(() => resolve());
+    server.closeAllConnections?.();
+  }))).then(() => {
+    if (!posting) cleanup();
+  });
+  return stopPromise;
 }
 watchFile(join(dir, "github.json"), { interval: 1000, persistent: false }, stop);
 process.once("SIGTERM", stop);

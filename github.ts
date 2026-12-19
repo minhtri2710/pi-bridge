@@ -13,8 +13,14 @@ export function config(dir: string): Config {
   if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.mode & 0o077) throw new Error("github.json must be a private file (chmod 600)");
   const c: Config = JSON.parse(readFileSync(path, "utf8"));
   if (!id(c.port) || c.port > 65535 || !id(c.ownerId) || typeof c.secret !== "string" || c.secret.length < 32 || typeof c.token !== "string" || !c.token.trim() ||
-    !c.repositories || typeof c.repositories !== "object" || !Object.keys(c.repositories).length || Object.entries(c.repositories).some(([repo, n]) => !/^[a-z0-9-]+\/[a-z0-9_.-]+$/.test(repo) || !id(n))) throw new Error("Invalid github.json settings");
-  return c;
+    !c.repositories || typeof c.repositories !== "object" || Array.isArray(c.repositories) || !Object.keys(c.repositories).length) throw new Error("Invalid github.json settings");
+  const repositories: Record<string, number> = {};
+  for (const [repo, n] of Object.entries(c.repositories)) {
+    const lower = repo.toLowerCase();
+    if (!/^[a-z0-9-]+\/[a-z0-9_.-]+$/.test(lower) || !id(n) || Object.hasOwn(repositories, lower)) throw new Error("Invalid github.json settings");
+    repositories[lower] = n;
+  }
+  return { ...c, repositories };
 }
 
 export type Request = { delivery: string; comment: number; repo: string; repoId: number; issue: number; issueId: number; alias: string; prompt: string };
@@ -43,7 +49,7 @@ export async function webhook(req: IncomingMessage, c: Config): Promise<Request 
   const command = /^\/pi ([a-z][a-z0-9_-]{0,31})[ \t]+([\s\S]+)$/.exec(comment.body);
   if (!command) return 204;
   const prompt = command[2].trim();
-  if (!prompt || prompt.length > 8000 || /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(prompt)) return 400;
+  if (!prompt || prompt.length > 8000 || /[\p{Cf}\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(prompt)) return 400;
   return { delivery, repo, repoId: repository.id, comment: comment.id, issue: issue.number, issueId: issue.id, alias: command[1], prompt };
 }
 

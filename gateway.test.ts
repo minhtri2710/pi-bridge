@@ -1,12 +1,15 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { createServer } from "node:net";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { client } from "./client.ts";
-import { reply } from "./github.ts";
+import { config, reply, webhook } from "./github.ts";
 import { queue } from "./queue.ts";
 
 const repo = "org/demo", alias = "review";
@@ -37,7 +40,7 @@ test("simultaneous sessions share one private listener; only signed owner comman
   const poll = { op: "poll", idle: true, route: one.route! } as const;
   await a({ ...poll, idle: false });
   await assert.rejects(client(dir, "A", dir)(poll), /already connected/);
-  await assert.rejects(client(dir, "third", dir)(enable), /not available/);
+  await assert.rejects(client(dir, "third", dir)(enable), /already bound to another session/);
   const post = async (data: unknown, secret: string = settings.secret) => {
     const body = JSON.stringify(data);
     return (await fetch("http://127.0.0.1:" + n + "/github", { method: "POST", body, headers: {
@@ -95,4 +98,108 @@ test("the outbox sends only to the original thread and does not retry ambiguous 
   const history = q.command(who, { op: "history" }).text!;
   assert.match(history, /uncertain/); assert.match(history, /sent/);
   q.close();
+});
+
+test("alias collision returns an explicit conflict error", () => {
+  const q = queue(":memory:", settings);
+  const first = { session: "s1", connection: "c1", cwd: "/project" };
+  const second = { session: "s2", connection: "c2", cwd: "/project" };
+  assert.equal(q.command(first, enable).route?.alias, alias);
+  assert.throws(() => q.command(second, enable), /already bound to another session/);
+  // Re-enabling the same session with its own alias remains idempotent.
+  assert.equal(q.command(first, enable).route?.alias, alias);
+  q.close();
+});
+
+test("github config lowercases case-insensitive repo names, rejects case collisions, and webhook rejects bidi/format chars", async t => {
+  const dir = mkdtempSync(join(process.cwd(), ".test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "github.json"), JSON.stringify({ ...settings, port: 7788, repositories: { "Org/Demo": 7 } }), { mode: 0o600 });
+  const parsed = config(dir);
+  assert.deepEqual(parsed.repositories, { "org/demo": 7 });
+  writeFileSync(join(dir, "github.json"), JSON.stringify({ ...settings, port: 7788, repositories: { "Org/Demo": 7, "org/demo": 8 } }), { mode: 0o600 });
+  assert.throws(() => config(dir), /Invalid github\.json settings/);
+  const makeReq = (bodyText: string) => {
+    const body = JSON.stringify({ ...payload, comment: { ...payload.comment, body: bodyText } });
+    const sig = "sha256=" + createHmac("sha256", settings.secret).update(body).digest("hex");
+    return Object.assign((async function* () { yield Buffer.from(body); })(), {
+      method: "POST",
+      url: "/github",
+      headers: { "x-hub-signature-256": sig, "x-github-event": "issue_comment", "x-github-delivery": crypto.randomUUID() },
+    }) as any;
+  };
+  assert.equal(await webhook(makeReq("/pi review hello\u202eworld"), parsed), 400);
+  assert.equal(await webhook(makeReq("/pi review hello\u200bworld"), parsed), 400);
+  const ok = await webhook(makeReq("/pi review hello world"), parsed);
+  assert.equal(typeof ok, "object");
+});
+
+test("daemon rejects missing argv[2], rejects UTF-8 bodies over 65536 bytes, and waits for in-flight POST on SIGTERM", async t => {
+  const daemonPath = join(process.cwd(), "daemon.ts");
+  const missing = await new Promise<{ code: number | null; stderr: string }>((resolve) => {
+    const child = spawn(process.execPath, [daemonPath], { stdio: ["ignore", "pipe", "pipe"] });
+    let stderr = "";
+    child.stderr.on("data", (chunk) => { stderr += String(chunk); });
+    child.once("exit", (code) => resolve({ code, stderr }));
+  });
+  assert.notEqual(missing.code, 0);
+  assert.match(missing.stderr, /Usage:/);
+
+  const dir = mkdtempSync(join(process.cwd(), ".test-"));
+  const port = createServer().listen(0, "127.0.0.1");
+  await new Promise(resolve => port.once("listening", resolve));
+  const n = (port.address() as { port: number }).port;
+  await new Promise(resolve => port.close(resolve));
+  const cfg = { ...settings, port: n };
+  writeFileSync(join(dir, "github.json"), JSON.stringify(cfg), { mode: 0o600 });
+  // Seed one outbox job so the daemon enters reply() immediately on start.
+  const q = queue(join(dir, "bridge.db"), cfg);
+  const who = { session: "s", connection: "c", cwd: dir };
+  const route = q.command(who, enable).route!;
+  q.accept({ alias, repo, repoId: 7, comment: 1, delivery: "d1", issue: 4, issueId: 99, prompt: "hi" });
+  const job = q.command(who, { op: "poll", route, idle: true }).job!;
+  q.command(who, { op: "finish", id: job.id, answer: "reply-ok" });
+  q.close();
+
+  const hookUrl = `data:text/javascript,${encodeURIComponent(`
+    globalThis.fetch = async (_url, init) => {
+      if (!init?.method) return Response.json({ id: 99 });
+      console.log("POST_STARTED");
+      await new Promise((r) => setTimeout(r, 400));
+      return new Response(null, { status: 201 });
+    };
+  `)}`;
+  const child = spawn(process.execPath, ["--import", hookUrl, daemonPath, dir], { stdio: ["ignore", "pipe", "pipe"] });
+  t.after(() => { try { child.kill("SIGKILL"); } catch {} rmSync(dir, { recursive: true, force: true }); });
+  let out = "", err = "";
+  let started!: () => void;
+  const postStarted = new Promise<void>((resolve) => { started = resolve; });
+  child.stdout.on("data", (chunk) => { out += String(chunk); if (out.includes("POST_STARTED")) started(); });
+  child.stderr.on("data", (chunk) => { err += String(chunk); });
+  await postStarted;
+
+  // Send a multibyte JSON payload whose UTF-16 length (40000+) < 65536 but UTF-8 byte length > 65536.
+  const bigStatus = await new Promise<{ status?: number; body: string }>((resolve, reject) => {
+    const req = httpRequest({ socketPath: join(dir, "bridge.sock"), path: "/v1", method: "POST" }, (res) => {
+      let body = "";
+      res.on("data", (chunk) => { body += String(chunk); });
+      res.on("end", () => resolve({ status: res.statusCode, body }));
+    });
+    req.on("error", reject);
+    req.end(JSON.stringify({ who, action: { op: "status" }, pad: "é".repeat(40000) }));
+  });
+  assert.equal(bigStatus.status, 400);
+  assert.match(bigStatus.body, /Request too large/);
+
+  // Stop the daemon while the POST is still in flight; it must finish posting, record 'sent', and release lock.
+  child.kill("SIGTERM");
+  const exitCode = await new Promise<number | null>((resolve) => child.once("exit", resolve));
+  assert.equal(exitCode, 0, err);
+  const db = new DatabaseSync(join(dir, "bridge.db"));
+  const row = db.prepare("SELECT state FROM jobs WHERE id=?").get(job.id) as { state: string };
+  db.close();
+  assert.equal(row.state, "sent");
+  const lock = new DatabaseSync(join(dir, "daemon.lock"));
+  lock.exec("BEGIN EXCLUSIVE; ROLLBACK;");
+  lock.close();
 });

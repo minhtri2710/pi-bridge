@@ -57,3 +57,41 @@ test("opt-in is local, idle-only, and survives reload; only the correlated final
   while (await q.flush(async (_, text) => { published.push(text); })) {}
   assert.deepEqual(published, ["ok"]);
 });
+
+test("failed pause RPC leaves session unpaused and active job unmixed, and flattens control chars in error notice", async t => {
+  const dir = mkdtempSync(join(process.cwd(), ".test-"));
+  const q = queue(join(dir, "bridge.db"), github);
+  writeFileSync(join(dir, "github.json"), JSON.stringify(github), { mode: 0o600 });
+  const notifications: string[] = [];
+  let failPause = false;
+  const ctx = { mode: "tui", cwd: dir, isProjectTrusted: () => true, isIdle: () => true, hasPendingMessages: () => false,
+    sessionManager: { getSessionId: () => "session", getSessionFile: () => join(dir, "session") },
+    ui: { notify: (msg: string) => notifications.push(msg), setStatus() {}, confirm: async () => true } };
+  const handlers = new Map<string, Function>();
+  const messages: any[] = [];
+  const api = { on: (name: string, handler: Function) => handlers.set(name, handler),
+    registerCommand: (name: string, command: any) => handlers.set(name, command.handler),
+    sendMessage: (message: any) => messages.push(message) };
+  attach(api as any, dir, (_, session, cwd) => {
+    const who = { session, cwd, connection: crypto.randomUUID() };
+    return async action => {
+      if (action.op === "pause" && failPause) throw new Error("boom\u001b[31m\u202ehidden");
+      return q.command(who, action);
+    };
+  });
+  const emit = (name: string, event: any = {}) => handlers.get(name)!(event, ctx);
+  t.after(async () => { await emit("session_shutdown"); q.close(); rmSync(dir, { recursive: true, force: true }); });
+  await emit("bridge", "enable dev owner/code");
+  assert.equal(q.accept({ alias, repo, repoId: 42, comment: 1, delivery: "1", issue: 7, issueId: 88, prompt: "review" }), 202);
+  await emit("bridge", "resume");
+  assert.equal(messages.length, 1);
+  await emit("before_agent_start", { messageType: "custom", message: messages[0] });
+  failPause = true;
+  await emit("bridge", "pause");
+  assert.ok(notifications.some((m) => m.includes("boom") && !m.includes("\u001b") && !m.includes("\u202e")), JSON.stringify(notifications));
+  await emit("message_end", { message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "still-sent" }] } });
+  await emit("agent_settled", { aborted: false });
+  const published: string[] = [];
+  while (await q.flush(async (_, text) => { published.push(text); })) {}
+  assert.deepEqual(published, ["still-sent"]);
+});

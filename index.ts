@@ -9,6 +9,8 @@ const usage = "/bridge enable <alias> <owner/repo> | sessions | inbox | history 
 const kind = "pi-bridge";
 type Pending = { job: Job; marker: string; started: boolean; mixed: boolean; answer?: string; at: number };
 
+const plain = (value: string) => value.replace(/[\p{Cf}\u0000-\u001f\u007f-\u009f]+/gu, " ").trim();
+
 export function attach(pi: ExtensionAPI, dir: string, connect = client) {
   let ctx: ExtensionContext | undefined, link: ReturnType<typeof client> | undefined;
   let session: string | undefined;
@@ -18,7 +20,7 @@ export function attach(pi: ExtensionAPI, dir: string, connect = client) {
   const matches = (c: ExtensionContext) => trusted(c) && session === c.sessionManager.getSessionId();
   const idle = (c: ExtensionContext) => matches(c) && !paused && !active && c.isIdle() && !c.hasPendingMessages();
   function report(e: unknown) {
-    const message = e instanceof SyntaxError ? "Invalid github.json" : e instanceof Error ? e.message : String(e);
+    const message = e instanceof SyntaxError ? "Invalid github.json" : plain(e instanceof Error ? e.message : String(e));
     if (error !== message) ctx?.ui.notify("Bridge: " + message, "error");
     error = message;
   }
@@ -122,13 +124,13 @@ export function attach(pi: ExtensionAPI, dir: string, connect = client) {
         const result = await send({ op, alias, repo, owner: cfg.ownerId, repoId: cfg.repositories[repo] });
         if (link === send && result.route) await watch(result.route, Boolean(result.paused));
       } else if (!alias && (op === "pause" || op === "resume" || op === "status" || op === "sessions" || op === "history" || op === "inbox")) {
-        if (op === "pause") { paused = true; if (active) active.mixed = true; status(); }
         const result = await send({ op });
         if (link !== send) return;
+        if (op === "pause") { paused = true; if (active) active.mixed = true; status(); }
         if (op === "resume" && result.route) await watch(result.route, false);
         c.ui.notify(result.text ?? (result.route ? [result.route.alias, result.route.repo, result.paused ? "paused" : "enabled"].join(" · ") : usage), "info");
       } else c.ui.notify(usage, "warning");
-    } catch (e) { c.ui.notify(e instanceof SyntaxError ? "Invalid github.json" : String(e), "error"); }
+    } catch (e) { c.ui.notify(e instanceof SyntaxError ? "Invalid github.json" : plain(String(e)), "error"); }
   } });
 }
 

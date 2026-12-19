@@ -50,6 +50,8 @@ export function queue(path: string, c: Config) {
     if (action.op === "enable") {
       const { alias, repo } = action;
       if (!aliasPattern.test(alias) || !Object.hasOwn(c.repositories, repo) || action.owner !== c.ownerId || action.repoId !== c.repositories[repo]) throw new Error("Invalid alias or repository not allowed");
+      const taken = db.prepare("SELECT session FROM routes WHERE alias=?").get(alias);
+      if (taken && taken.session !== session) throw new Error(`Alias "${alias}" is already bound to another session`);
       db.prepare("INSERT OR IGNORE INTO routes VALUES(?,?,?,?,?,?,0)").run(session,cwd,alias,repo,c.repositories[repo],c.ownerId);
     }
     const row = db.prepare("SELECT * FROM routes WHERE session=? AND cwd=? AND owner=?").get(session, cwd, c.ownerId);

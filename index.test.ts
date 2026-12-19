@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { attach } from "./index.ts";
+import { attach, truncateAnswer } from "./index.ts";
 import { queue } from "./queue.ts";
 
 const repo = "owner/code", alias = "dev";
@@ -94,4 +94,50 @@ test("failed pause RPC leaves session unpaused and active job unmixed, and flatt
   const published: string[] = [];
   while (await q.flush(async (_, text) => { published.push(text); })) {}
   assert.deepEqual(published, ["still-sent"]);
+});
+
+test("truncateAnswer preserves surrogate pairs, appends a truncation indicator, and stays within 8000 code units", async t => {
+  const short = "hello 😀";
+  assert.equal(truncateAnswer(short), short);
+  const exact = "a".repeat(8000);
+  assert.equal(truncateAnswer(exact), exact);
+
+  // Place a surrogate pair straddling the cut boundary (8000 - 14 = 7986: high at 7985, low at 7986).
+  const text = "a".repeat(7985) + "😀" + "b".repeat(50);
+  const cut = truncateAnswer(text);
+  assert.ok(cut.length <= 8000, `length=${cut.length}`);
+  assert.ok(cut.endsWith("\n… [truncated]"), JSON.stringify(cut.slice(-30)));
+  // No lone high surrogate right before the truncation indicator.
+  const prefix = cut.slice(0, cut.indexOf("\n… [truncated]"));
+  assert.equal(prefix.length, 7985);
+  const lastCode = prefix.charCodeAt(prefix.length - 1);
+  assert.ok(lastCode < 0xd800 || lastCode > 0xdbff, `dangling surrogate: ${lastCode.toString(16)}`);
+
+  // End-to-end through attach() and queue.ts (which rejects answers > 8000 code units).
+  const dir = mkdtempSync(join(process.cwd(), ".test-"));
+  const q = queue(join(dir, "bridge.db"), github);
+  writeFileSync(join(dir, "github.json"), JSON.stringify(github), { mode: 0o600 });
+  const ctx = { mode: "tui", cwd: dir, isProjectTrusted: () => true, isIdle: () => true, hasPendingMessages: () => false,
+    sessionManager: { getSessionId: () => "session", getSessionFile: () => join(dir, "session") },
+    ui: { notify: (msg: string, level?: string) => { if (level === "error") assert.fail(`unexpected error notify: ${msg}`); }, setStatus() {}, confirm: async () => true } };
+  const handlers = new Map<string, Function>();
+  const messages: any[] = [];
+  const api = { on: (name: string, handler: Function) => handlers.set(name, handler),
+    registerCommand: (name: string, command: any) => handlers.set(name, command.handler),
+    sendMessage: (message: any) => messages.push(message) };
+  attach(api as any, dir, (_, session, cwd) => {
+    const who = { session, cwd, connection: crypto.randomUUID() };
+    return async action => q.command(who, action);
+  });
+  const emit = (name: string, event: any = {}) => handlers.get(name)!(event, ctx);
+  t.after(async () => { await emit("session_shutdown"); q.close(); rmSync(dir, { recursive: true, force: true }); });
+  await emit("bridge", "enable dev owner/code");
+  assert.equal(q.accept({ alias, repo, repoId: 42, comment: 1, delivery: "1", issue: 7, issueId: 88, prompt: "long" }), 202);
+  await emit("bridge", "resume");
+  await emit("before_agent_start", { messageType: "custom", message: messages[0] });
+  await emit("message_end", { message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text }] } });
+  await emit("agent_settled", { aborted: false });
+  const published: string[] = [];
+  while (await q.flush(async (_, answer) => { published.push(answer); })) {}
+  assert.deepEqual(published, [cut]);
 });

@@ -11,6 +11,11 @@ if (!dir || dir.includes("\0")) {
   console.error("Usage: daemon.ts <dir>");
   process.exit(1);
 }
+const stat = lstatSync(dir);
+if (!stat.isDirectory() || stat.uid !== process.getuid?.() || stat.mode & 0o077) {
+  console.error("Use a private bridge directory (chmod 700)");
+  process.exit(1);
+}
 const settings = config(dir);
 const socket = join(dir, "bridge.sock");
 // An OS-released lock also covers removing a stale socket after a crash.
@@ -68,7 +73,10 @@ const timer = setInterval(async () => {
   if (!store.expire() && Date.now() - last > 60_000) { await stop(); return; }
   posting = true;
   try { await store.flush((job, answer) => reply(settings, job, answer)); }
-  catch { /* history records an uncertain POST; do not repeat it */ }
+  catch (e) {
+    /* history records an uncertain POST; do not repeat it */
+    console.error("Bridge reply failed:", (e instanceof Error ? e.message : String(e)).replace(/[\p{Cf}\u0000-\u001f\u007f-\u009f]+/gu, " ").trim().slice(0, 500));
+  }
   finally {
     posting = false;
     if (stopping) cleanup();

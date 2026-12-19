@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
-import { client } from "./client.ts";
+import { client, daemonEnv } from "./client.ts";
 import { config, reply, webhook } from "./github.ts";
 import { queue } from "./queue.ts";
 
@@ -202,4 +202,102 @@ test("daemon rejects missing argv[2], rejects UTF-8 bodies over 65536 bytes, and
   const lock = new DatabaseSync(join(dir, "daemon.lock"));
   lock.exec("BEGIN EXCLUSIVE; ROLLBACK;");
   lock.close();
+});
+
+test("daemon rejects non-private or symlinked dir, forwards only allowlisted env vars, and records reply() errors via idempotent ALTER TABLE", async t => {
+  const daemonPath = join(process.cwd(), "daemon.ts");
+  const openDir = mkdtempSync(join(process.cwd(), ".test-"));
+  const linkDir = join(process.cwd(), `.test-link-${crypto.randomUUID().slice(0, 8)}`);
+  t.after(() => { rmSync(linkDir, { force: true }); rmSync(openDir, { recursive: true, force: true }); });
+  chmodSync(openDir, 0o755);
+  const badPerm = await new Promise<{ code: number | null; stderr: string }>((resolve) => {
+    const child = spawn(process.execPath, [daemonPath, openDir], { stdio: ["ignore", "pipe", "pipe"] });
+    let stderr = "";
+    child.stderr.on("data", (chunk) => { stderr += String(chunk); });
+    child.once("exit", (code) => resolve({ code, stderr }));
+  });
+  assert.notEqual(badPerm.code, 0);
+  assert.match(badPerm.stderr, /private bridge directory/i);
+
+  chmodSync(openDir, 0o700);
+  symlinkSync(openDir, linkDir);
+  const badLink = await new Promise<{ code: number | null; stderr: string }>((resolve) => {
+    const child = spawn(process.execPath, [daemonPath, linkDir], { stdio: ["ignore", "pipe", "pipe"] });
+    let stderr = "";
+    child.stderr.on("data", (chunk) => { stderr += String(chunk); });
+    child.once("exit", (code) => resolve({ code, stderr }));
+  });
+  assert.notEqual(badLink.code, 0);
+  assert.match(badLink.stderr, /private bridge directory/i);
+
+  assert.deepEqual(
+    daemonEnv({
+      HTTPS_PROXY: "http://proxy:8080",
+      HTTP_PROXY: "http://proxy:8080",
+      NO_PROXY: "localhost",
+      https_proxy: "http://p",
+      http_proxy: "http://p",
+      no_proxy: "127.0.0.1",
+      TMPDIR: "/tmp/custom",
+      SSL_CERT_FILE: "/etc/ssl/cert.pem",
+      NODE_EXTRA_CA_CERTS: "/etc/ssl/extra.pem",
+      PATH: "/usr/bin",
+      GITHUB_TOKEN: "secret",
+      OPENAI_API_KEY: "secret",
+    }),
+    {
+      HTTPS_PROXY: "http://proxy:8080",
+      HTTP_PROXY: "http://proxy:8080",
+      NO_PROXY: "localhost",
+      https_proxy: "http://p",
+      http_proxy: "http://p",
+      no_proxy: "127.0.0.1",
+      TMPDIR: "/tmp/custom",
+      SSL_CERT_FILE: "/etc/ssl/cert.pem",
+      NODE_EXTRA_CA_CERTS: "/etc/ssl/extra.pem",
+      PATH: "/usr/bin",
+    },
+  );
+  assert.deepEqual(daemonEnv({ PATH: "/bin", HTTPS_PROXY: undefined, SECRET: "nope" }), { PATH: "/bin" });
+
+  // Legacy jobs table without `error` column migrates cleanly and records reply() failure reason in DB, history, and stderr.
+  const dir = mkdtempSync(join(process.cwd(), ".test-"));
+  const port = createServer().listen(0, "127.0.0.1");
+  await new Promise(resolve => port.once("listening", resolve));
+  const n = (port.address() as { port: number }).port;
+  await new Promise(resolve => port.close(resolve));
+  const cfg = { ...settings, port: n };
+  writeFileSync(join(dir, "github.json"), JSON.stringify(cfg), { mode: 0o600 });
+  const legacy = new DatabaseSync(join(dir, "bridge.db"));
+  legacy.exec(`CREATE TABLE routes(session TEXT PRIMARY KEY, cwd TEXT, alias TEXT UNIQUE, repo TEXT, repoId INTEGER, owner INTEGER, paused INTEGER);
+    CREATE TABLE jobs(id INTEGER PRIMARY KEY, session TEXT, delivery TEXT UNIQUE, comment INTEGER UNIQUE, issue INTEGER, issueId INTEGER,
+      prompt TEXT, state TEXT, answer TEXT, created INTEGER);
+    INSERT INTO routes VALUES('s', '${dir.replaceAll("'", "''")}', '${alias}', '${repo}', 7, 12, 0);
+    INSERT INTO jobs VALUES(1, 's', 'd1', 1, 4, 99, 'hi', 'outbox', 'reply-fail', ${Date.now()});`);
+  legacy.close();
+  const failHook = `data:text/javascript,${encodeURIComponent(`
+    globalThis.fetch = async () => { throw new Error("boom\\u001b[31m\\u202e502"); };
+  `)}`;
+  const child = spawn(process.execPath, ["--import", failHook, daemonPath, dir], { stdio: ["ignore", "pipe", "pipe"] });
+  t.after(() => { try { child.kill("SIGKILL"); } catch {} rmSync(dir, { recursive: true, force: true }); });
+  let stderr = "";
+  child.stderr.on("data", (chunk) => { stderr += String(chunk); });
+  for (let i = 0; i < 100 && !stderr.includes("Bridge reply failed:"); i++) await wait(25);
+  assert.match(stderr, /Bridge reply failed:.*boom.*502/);
+  assert.ok(!stderr.includes("\u001b") && !stderr.includes("\u202e"), JSON.stringify(stderr));
+  child.kill("SIGTERM");
+  await new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  const db = new DatabaseSync(join(dir, "bridge.db"));
+  const row = db.prepare("SELECT state, error FROM jobs WHERE id=1").get() as { state: string; error: string };
+  db.close();
+  assert.equal(row.state, "uncertain");
+  assert.match(row.error, /boom.*502/);
+  assert.ok(!row.error.includes("\u001b") && !row.error.includes("\u202e"));
+  const q = queue(join(dir, "bridge.db"), cfg);
+  try {
+    const history = q.command({ session: "s", connection: "c", cwd: dir }, { op: "history" }).text!;
+    assert.match(history, /uncertain · .*boom.*502/);
+  } finally {
+    q.close();
+  }
 });

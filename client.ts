@@ -6,6 +6,14 @@ import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { Identity, Operation, Response } from "./queue.ts";
 
+const FORWARDED_ENV = ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "TMPDIR", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "PATH"] as const;
+
+export function daemonEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const key of FORWARDED_ENV) if (source[key] !== undefined) env[key] = source[key];
+  return env;
+}
+
 export function client(dir: string, session: string, cwd: string) {
   const stat = lstatSync(dir);
   if (!stat.isDirectory() || stat.uid !== process.getuid?.() || stat.mode & 0o077) throw new Error("Use a private bridge directory (chmod 700)");
@@ -37,7 +45,7 @@ export function client(dir: string, session: string, cwd: string) {
         if (attempt >= 30) throw new Error("Bridge did not start. Check github.json, permissions and loopback port.");
         if (!attempt) {
           const child = spawn(process.execPath, [fileURLToPath(new URL("./daemon.ts", import.meta.url)), dir], {
-            cwd: dir, detached: true, stdio: "ignore", env: {},
+            cwd: dir, detached: true, stdio: "ignore", env: daemonEnv(),
           });
           child.unref();
           await new Promise<void>((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); });

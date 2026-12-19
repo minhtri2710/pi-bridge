@@ -10,6 +10,18 @@ const kind = "pi-bridge";
 type Pending = { job: Job; marker: string; started: boolean; mixed: boolean; answer?: string; at: number };
 
 const plain = (value: string) => value.replace(/[\p{Cf}\u0000-\u001f\u007f-\u009f]+/gu, " ").trim();
+const MAX_ANSWER = 8000;
+const TRUNCATION_NOTE = "\n… [truncated]";
+
+export function truncateAnswer(text: string, max = MAX_ANSWER): string {
+  if (text.length <= max) return text;
+  let end = Math.max(0, max - TRUNCATION_NOTE.length);
+  if (end > 0) {
+    const code = text.charCodeAt(end - 1);
+    if (code >= 0xd800 && code <= 0xdbff) end--;
+  }
+  return text.slice(0, end) + TRUNCATION_NOTE;
+}
 
 export function attach(pi: ExtensionAPI, dir: string, connect = client) {
   let ctx: ExtensionContext | undefined, link: ReturnType<typeof client> | undefined;
@@ -29,7 +41,7 @@ export function attach(pi: ExtensionAPI, dir: string, connect = client) {
   }
   async function finish(task: Pending) {
     if (active !== task || !link) return;
-    const answer = task.started && !task.mixed && !paused && ctx && matches(ctx) ? task.answer?.slice(0, 8000) : undefined;
+    const answer = task.started && !task.mixed && !paused && ctx && matches(ctx) && task.answer !== undefined ? truncateAnswer(task.answer) : undefined;
     try { await link({ op: "finish", id: task.job.id, answer }); }
     catch (e) { report(e); }
     finally { if (active === task) { active = undefined; status(); } }

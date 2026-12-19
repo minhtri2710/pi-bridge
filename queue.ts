@@ -8,6 +8,7 @@ export type Operation = { op: "enable"; alias: string; repo: string; owner: numb
   | { op: "poll"; idle: boolean; route: Route } | { op: "finish"; id: number; answer?: string } | { op: "return"; id: number };
 export type Response = { pid?: number; route?: Route; job?: Job; paused?: boolean; text?: string };
 const TTL = 15_000;
+const safeError = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/[\p{Cf}\u0000-\u001f\u007f-\u009f]+/gu, " ").trim().slice(0, 500);
 
 /** The daemon is the sole database owner. Only a queued job can start; a lost start or POST is never silently repeated. */
 export function queue(path: string, c: Config) {
@@ -17,6 +18,8 @@ export function queue(path: string, c: Config) {
       prompt TEXT, state TEXT, answer TEXT, created INTEGER);
     CREATE INDEX IF NOT EXISTS inbox ON jobs(session,state,id);
     UPDATE jobs SET state='uncertain' WHERE state IN ('running','posting');`);
+  const jobColumns = db.prepare("PRAGMA table_info(jobs)").all() as { name: string }[];
+  if (!jobColumns.some((col) => col.name === "error")) db.exec("ALTER TABLE jobs ADD COLUMN error TEXT");
   const live = new Map<string, { connection: string; expires: number; idle: boolean }>();
   function detach(session: string) {
     live.delete(session);
@@ -80,8 +83,8 @@ export function queue(path: string, c: Config) {
       db.prepare("UPDATE routes SET paused=? WHERE session=?").run(Number(paused), session);
       return { route, paused };
     } else if (action.op === "inbox" || action.op === "history") {
-      const jobs = db.prepare("SELECT id,issue,state,created FROM jobs WHERE session=? AND (? OR state IN ('queued','running','outbox','posting')) ORDER BY id DESC LIMIT 30").all(session, Number(action.op === "history"));
-      return { text: jobs.map(j => [j.id, new Date(Number(j.created)).toISOString(), repo + "#" + j.issue, j.state].join(" · ")).join("\n") || "Empty" };
+      const jobs = db.prepare("SELECT id,issue,state,created,error FROM jobs WHERE session=? AND (? OR state IN ('queued','running','outbox','posting')) ORDER BY id DESC LIMIT 30").all(session, Number(action.op === "history"));
+      return { text: jobs.map(j => [j.id, new Date(Number(j.created)).toISOString(), repo + "#" + j.issue, j.state, ...(j.error ? [String(j.error)] : [])].join(" · ")).join("\n") || "Empty" };
     }
     return { pid: process.pid, route, paused: Boolean(row.paused) };
   }
@@ -91,8 +94,10 @@ export function queue(path: string, c: Config) {
     if (!job) return false;
     db.prepare("UPDATE jobs SET state='posting' WHERE id=?").run(job.id);
     let state = "uncertain";
+    let error: string | null = null;
     try { await post(job as unknown as Pick<Request, "repo" | "repoId" | "issue" | "issueId">, String(job.answer)); state = "sent"; }
-    finally { db.prepare("UPDATE jobs SET state=?,answer=NULL,prompt='' WHERE id=?").run(state, job.id); }
+    catch (e) { error = safeError(e); throw e; }
+    finally { db.prepare("UPDATE jobs SET state=?,answer=NULL,prompt='',error=? WHERE id=?").run(state, error, job.id); }
     return true;
   }
   return { accept, command, expire, flush, close: () => db.close() };

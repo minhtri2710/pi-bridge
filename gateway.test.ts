@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
-import { chmodSync, existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { createServer } from "node:net";
 import { join } from "node:path";
@@ -202,6 +202,38 @@ test("daemon rejects missing argv[2], rejects UTF-8 bodies over 65536 bytes, and
   const lock = new DatabaseSync(join(dir, "daemon.lock"));
   lock.exec("BEGIN EXCLUSIVE; ROLLBACK;");
   lock.close();
+});
+
+test("client and daemon give a short error for a missing, unreachable, or owner-inaccessible bridge dir", async t => {
+  const root = mkdtempSync(join(process.cwd(), ".test-"));
+  const noOwner = join(root, "no-owner"), unreadable = join(root, "unreadable");
+  t.after(() => { for (const p of [noOwner, unreadable]) chmodSync(p, 0o700); rmSync(root, { recursive: true, force: true }); });
+  const file = join(root, "file");
+  writeFileSync(file, "");
+  mkdirSync(noOwner, { mode: 0o700 });
+  chmodSync(noOwner, 0o500);
+  mkdirSync(unreadable);
+  chmodSync(unreadable, 0o000);
+  const cases: [string, RegExp][] = [
+    [join(root, "missing"), /^Bridge directory is missing or not accessible$/],
+    [join(file, "child"), /^Bridge directory is missing or not accessible$/],
+    [noOwner, /^Use a private bridge directory \(chmod 700\)$/],
+    [unreadable, /^Use a private bridge directory \(chmod 700\)$/],
+    [file, /^Use a private bridge directory \(chmod 700\)$/],
+  ];
+  const daemonPath = join(process.cwd(), "daemon.ts");
+  for (const [dir, message] of cases) {
+    assert.throws(() => client(dir, "A", dir), (e: unknown) => e instanceof Error && message.test(e.message));
+    const run = await new Promise<{ code: number | null; stderr: string }>((resolve) => {
+      const child = spawn(process.execPath, ["--no-warnings", daemonPath, dir], { stdio: ["ignore", "pipe", "pipe"] });
+      let stderr = "";
+      child.stderr.on("data", (chunk) => { stderr += String(chunk); });
+      child.once("close", (code) => resolve({ code, stderr }));
+    });
+    assert.equal(run.code, 1, dir);
+    assert.match(run.stderr.trimEnd(), message);
+    assert.doesNotMatch(run.stderr, /ENOENT|ENOTDIR|\bat |\.test-/);
+  }
 });
 
 test("daemon rejects non-private or symlinked dir, forwards only allowlisted env vars, and records reply() errors via idempotent ALTER TABLE", async t => {

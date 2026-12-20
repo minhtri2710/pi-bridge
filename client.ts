@@ -14,9 +14,15 @@ export function daemonEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.Proce
   return env;
 }
 
+/** Throws a short error unless dir is a real directory (no symlink) owned by this user with mode exactly 0700. */
+export function assertPrivateDir(dir: string) {
+  let stat;
+  try { stat = lstatSync(dir); } catch { throw new Error("Bridge directory is missing or not accessible"); }
+  if (!stat.isDirectory() || stat.uid !== process.getuid?.() || (stat.mode & 0o777) !== 0o700) throw new Error("Use a private bridge directory (chmod 700)");
+}
+
 export function client(dir: string, session: string, cwd: string) {
-  const stat = lstatSync(dir);
-  if (!stat.isDirectory() || stat.uid !== process.getuid?.() || stat.mode & 0o077) throw new Error("Use a private bridge directory (chmod 700)");
+  assertPrivateDir(dir);
   const socketPath = join(dir, "bridge.sock");
   if (Buffer.byteLength(socketPath) > 103) throw new Error("Bridge socket path too long");
   const who: Identity = { session, connection: crypto.randomUUID(), cwd };

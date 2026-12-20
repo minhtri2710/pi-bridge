@@ -2,6 +2,7 @@ import { lstatSync, unlinkSync, watchFile } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { assertPrivateDir } from "./client.ts";
 import { config, reply, webhook } from "./github.ts";
 import { queue } from "./queue.ts";
 
@@ -11,9 +12,8 @@ if (!dir || dir.includes("\0")) {
   console.error("Usage: daemon.ts <dir>");
   process.exit(1);
 }
-const stat = lstatSync(dir);
-if (!stat.isDirectory() || stat.uid !== process.getuid?.() || stat.mode & 0o077) {
-  console.error("Use a private bridge directory (chmod 700)");
+try { assertPrivateDir(dir); } catch (e) {
+  console.error((e as Error).message);
   process.exit(1);
 }
 const settings = config(dir);

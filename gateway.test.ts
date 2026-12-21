@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
-import { client, daemonEnv } from "./client.ts";
+import { assertPrivateDir, client, daemonEnv, errnoCode } from "./client.ts";
 import { config, reply, webhook } from "./github.ts";
 import { queue } from "./queue.ts";
 
@@ -333,3 +333,16 @@ test("daemon rejects non-private or symlinked dir, forwards only allowlisted env
     q.close();
   }
 });
+
+test("errnoCode reads only a string code; assertPrivateDir accepts a 0700 dir; close never spawns a missing daemon", async t => {
+  assert.equal(errnoCode(Object.assign(new Error("x"), { code: "ENOENT" })), "ENOENT");
+  for (const value of [new Error("x"), { code: 2 }, "ENOENT", null, undefined]) assert.equal(errnoCode(value), undefined);
+  const dir = mkdtempSync(join(process.cwd(), ".test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  chmodSync(dir, 0o700);
+  assertPrivateDir(dir);
+  const error = await client(dir, "A", dir)({ op: "close" }).then(() => undefined, (e: unknown) => e);
+  assert.equal(errnoCode(error), "ENOENT");
+  assert.ok(!existsSync(join(dir, "daemon.lock")) && !existsSync(join(dir, "bridge.sock")));
+});
+

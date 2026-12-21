@@ -141,3 +141,36 @@ test("truncateAnswer preserves surrogate pairs, appends a truncation indicator, 
   while (await q.flush(async (_, answer) => { published.push(answer); })) {}
   assert.deepEqual(published, [cut]);
 });
+
+test("truncateAnswer with a limit below the indicator keeps only the indicator", () => {
+  assert.equal(truncateAnswer("abcdef", 3), "\n… [truncated]");
+  assert.equal(truncateAnswer("a".repeat(8001)).length, 8000);
+});
+
+test("bridge command refuses untrusted sessions and malformed arguments without connecting", async t => {
+  const dir = mkdtempSync(join(process.cwd(), ".test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "github.json"), JSON.stringify(github), { mode: 0o600 });
+  const notices: [string, string | undefined][] = [];
+  let trusted = false, connects = 0;
+  const ctx = { mode: "tui", cwd: dir, isProjectTrusted: () => trusted, isIdle: () => true, hasPendingMessages: () => false,
+    sessionManager: { getSessionId: () => "session", getSessionFile: () => join(dir, "session") },
+    ui: { notify: (msg: string, level?: string) => notices.push([msg, level]), setStatus() {}, confirm: async () => assert.fail("no confirm") } };
+  const handlers = new Map<string, Function>();
+  const api = { on: (name: string, handler: Function) => handlers.set(name, handler),
+    registerCommand: (name: string, command: { handler: Function }) => handlers.set(name, command.handler), sendMessage: () => assert.fail("no message") };
+  attach(api as never, dir, () => { connects++; return async () => assert.fail("no RPC"); });
+  const emit = (name: string, event: unknown = {}) => handlers.get(name)!(event, ctx);
+  await emit("bridge", "status");
+  assert.deepEqual(notices.pop(), ["Error: Requires a trusted, saved TUI session", "error"]);
+  assert.equal(connects, 0);
+  trusted = true;
+  for (const args of ["enable BadAlias owner/code", "enable dev owner/code extra", "pause now", "unknown"]) {
+    await emit("bridge", args);
+    assert.equal(notices.pop()?.[1], "warning", args);
+  }
+  await emit("bridge", "enable dev other/repo");
+  assert.deepEqual(notices.pop(), ["Error: Repository not configured", "error"]);
+  await emit("session_shutdown");
+});
+

@@ -14,6 +14,11 @@ export function daemonEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.Proce
   return env;
 }
 
+export function errnoCode(e: unknown): string | undefined {
+  if (typeof e !== "object" || e === null || !("code" in e)) return undefined;
+  return typeof e.code === "string" ? e.code : undefined;
+}
+
 /** Throws a short error unless dir is a real directory (no symlink) owned by this user with mode exactly 0700. */
 export function assertPrivateDir(dir: string) {
   let stat;
@@ -46,8 +51,9 @@ export function client(dir: string, session: string, cwd: string) {
   return async (action: Operation) => {
     for (let attempt = 0; ; attempt++) {
       try { return await send(action); }
-      catch (e: any) {
-        if (!["ENOENT", "ECONNREFUSED"].includes(e.code) || action.op === "close") throw e;
+      catch (e) {
+        const code = errnoCode(e);
+        if ((code !== "ENOENT" && code !== "ECONNREFUSED") || action.op === "close") throw e;
         if (attempt >= 30) throw new Error("Bridge did not start. Check github.json, permissions and loopback port.");
         if (!attempt) {
           const child = spawn(process.execPath, [fileURLToPath(new URL("./daemon.ts", import.meta.url)), dir], {

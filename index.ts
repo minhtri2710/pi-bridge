@@ -1,6 +1,7 @@
 import { existsSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { replaceControlCharacters, stripTerminalSequences } from "@earendil-works/pi-tui";
 import { client } from "./client.ts";
 import { aliasPattern, config } from "./github.ts";
 import type { Job, Route } from "./queue.ts";
@@ -9,7 +10,7 @@ const usage = "/bridge enable <alias> <owner/repo> | sessions | inbox | history 
 const kind = "pi-bridge";
 type Pending = { job: Job; marker: string; started: boolean; mixed: boolean; answer?: string; at: number };
 
-const plain = (value: string) => value.replace(/[\p{Cf}\u0000-\u001f\u007f-\u009f]+/gu, " ").trim();
+const plain = (value: string) => replaceControlCharacters(stripTerminalSequences(value).replace(/\p{Cf}/gu, "\u0000")).trim();
 const MAX_ANSWER = 8000;
 const TRUNCATION_NOTE = "\n… [truncated]";
 

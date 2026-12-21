@@ -88,7 +88,7 @@ test("failed pause RPC leaves session unpaused and active job unmixed, and flatt
   await emit("before_agent_start", { messageType: "custom", message: messages[0] });
   failPause = true;
   await emit("bridge", "pause");
-  assert.ok(notifications.some((m) => m.includes("boom") && !m.includes("\u001b") && !m.includes("\u202e")), JSON.stringify(notifications));
+  assert.ok(notifications.some((m) => m.includes("boom") && !m.includes("\u001b") && !m.includes("[31m") && !m.includes("\u202e")), JSON.stringify(notifications));
   await emit("message_end", { message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "still-sent" }] } });
   await emit("agent_settled", { aborted: false });
   const published: string[] = [];

@@ -1,10 +1,15 @@
 import { spawn } from "node:child_process";
-import { lstatSync } from "node:fs";
+import { closeSync, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import type { Identity, Operation, Response } from "./queue.ts";
+
+/** Longest a client waits for a daemon that is still starting; a daemon that exits is reported at once. */
+export const DAEMON_START_TIMEOUT_MS = 30_000;
+/** Daemon exit code meaning another daemon holds daemon.lock and serves the bridge. */
+export const DAEMON_LOCK_HELD = 75;
 
 const FORWARDED_ENV = ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "TMPDIR", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "PATH"] as const;
 
@@ -48,20 +53,43 @@ export function client(dir: string, session: string, cwd: string) {
       req.end(JSON.stringify({ who, action }));
     });
   }
+  /** Starts a detached daemon with stderr in daemon.log; reason() returns what it wrote since the start. */
+  function startDaemon() {
+    const log = join(dir, "daemon.log");
+    const fd = openSync(log, "a", 0o600);
+    const offset = fstatSync(fd).size;
+    const state: { exit?: number } = {};
+    try {
+      const child = spawn(process.execPath, [fileURLToPath(new URL("./daemon.ts", import.meta.url)), dir], {
+        cwd: dir, detached: true, stdio: ["ignore", "ignore", fd], env: daemonEnv(),
+      });
+      child.unref();
+      child.once("exit", (code) => { state.exit = code ?? -1; });
+      const spawned = new Promise<void>((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); });
+      const reason = () => readFileSync(log).subarray(offset).toString("utf8").replace(/[\p{Cf}\u0000-\u001f\u007f-\u009f]+/gu, " ").trim().slice(0, 500);
+      return { state, spawned, reason };
+    } finally { closeSync(fd); }
+  }
   return async (action: Operation) => {
-    for (let attempt = 0; ; attempt++) {
+    let daemon: ReturnType<typeof startDaemon> | undefined;
+    let deadline = 0;
+    for (;;) {
       try { return await send(action); }
       catch (e) {
         const code = errnoCode(e);
         if ((code !== "ENOENT" && code !== "ECONNREFUSED") || action.op === "close") throw e;
-        if (attempt >= 30) throw new Error("Bridge did not start. Check github.json, permissions and loopback port.");
-        if (!attempt) {
-          const child = spawn(process.execPath, [fileURLToPath(new URL("./daemon.ts", import.meta.url)), dir], {
-            cwd: dir, detached: true, stdio: "ignore", env: daemonEnv(),
-          });
-          child.unref();
-          await new Promise<void>((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); });
+        if (!daemon) {
+          daemon = startDaemon();
+          deadline = Date.now() + DAEMON_START_TIMEOUT_MS;
+          await daemon.spawned;
         }
+        const { exit } = daemon.state;
+        // A daemon that lost daemon.lock leaves the serving to the winner, whose socket this loop keeps trying.
+        if (exit !== undefined && exit !== DAEMON_LOCK_HELD) {
+          const reason = daemon.reason();
+          throw new Error("Bridge daemon exited with code " + exit + (reason ? ": " + reason : ""));
+        }
+        if (Date.now() >= deadline) throw new Error("Bridge did not start within " + DAEMON_START_TIMEOUT_MS / 1000 + " s. Check github.json, permissions and loopback port.");
         await wait(100);
       }
     }

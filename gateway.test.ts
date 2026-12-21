@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { request as httpRequest } from "node:http";
+import { createServer as httpCreateServer, request as httpRequest } from "node:http";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -354,3 +354,28 @@ test("errnoCode reads only a string code; assertPrivateDir accepts a 0700 dir; c
   assert.ok(!existsSync(join(dir, "daemon.lock")) && !existsSync(join(dir, "bridge.sock")));
 });
 
+test("client keeps waiting past 3 s while another daemon holds the lock, and fails fast with the reason when its daemon dies", async t => {
+  const dir = mkdtempSync(join(process.cwd(), ".test-"));
+  const dead = mkdtempSync(join(process.cwd(), ".test-"));
+  t.after(() => { rmSync(dir, { recursive: true, force: true }); rmSync(dead, { recursive: true, force: true }); });
+
+  // No github.json: the spawned daemon exits 1 at once and the client reports its message.
+  const began = Date.now();
+  await assert.rejects(client(dead, "A", dead)(enable), /Bridge daemon exited with code 1: .*ENOENT/);
+  assert.ok(Date.now() - began < 3000);
+
+  // The test process holds daemon.lock as the winning daemon; the spawned loser exits, and the client must keep retrying the socket.
+  const probe = createServer().listen(0, "127.0.0.1");
+  await new Promise(resolve => probe.once("listening", resolve));
+  const n = (probe.address() as { port: number }).port;
+  await new Promise(resolve => probe.close(resolve));
+  writeFileSync(join(dir, "github.json"), JSON.stringify({ ...settings, port: n }), { mode: 0o600 });
+  const winner = new DatabaseSync(join(dir, "daemon.lock"));
+  winner.exec("BEGIN EXCLUSIVE");
+  const server = httpCreateServer((_req, res) => res.end(JSON.stringify({ pid: 1 })));
+  t.after(() => { server.close(); winner.close(); });
+  const pending = client(dir, "A", dir)(enable);
+  await wait(3500);
+  await new Promise<void>(resolve => server.listen(join(dir, "bridge.sock"), resolve));
+  assert.deepEqual(await pending, { pid: 1 });
+});

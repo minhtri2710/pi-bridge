@@ -2,7 +2,7 @@ import { lstatSync, unlinkSync, watchFile } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { assertPrivateDir, errnoCode } from "./client.ts";
+import { assertPrivateDir, DAEMON_LOCK_HELD, errnoCode } from "./client.ts";
 import { config, reply, webhook } from "./github.ts";
 import { queue } from "./queue.ts";
 
@@ -29,7 +29,11 @@ async function main(dir: string | undefined) {
   const socket = join(dir, "bridge.sock");
   // An OS-released lock also covers removing a stale socket after a crash.
   const lock = new DatabaseSync(join(dir, "daemon.lock"));
-  lock.exec("BEGIN EXCLUSIVE");
+  try { lock.exec("BEGIN EXCLUSIVE"); }
+  catch (e) {
+    if ((e as { errcode?: number }).errcode !== 5) throw e;
+    process.exit(DAEMON_LOCK_HELD);
+  }
   const store = queue(join(dir, "bridge.db"), settings);
   const hook = createServer(async (req, res) => {
     try {
@@ -101,4 +105,8 @@ async function main(dir: string | undefined) {
 }
 
 process.umask(0o077);
-await main(process.argv[2]);
+try { await main(process.argv[2]); }
+catch (e) {
+  console.error(e instanceof Error ? e.message : String(e));
+  process.exit(1);
+}

@@ -29,11 +29,16 @@ test("simultaneous sessions share one private listener; only signed owner comman
   let pid: number | undefined;
   const stop = async () => {
     if (!pid) return;
-    // The daemon removes its socket as it exits, so the process being gone is the event its exit is; a fixed tick budget
-    // would only measure the load on the host.
+    // The daemon removes its socket as it exits, so the process being gone is the event its exit is, not a number of ticks.
     const daemon = pid; pid = undefined;
     process.kill(daemon, "SIGTERM");
-    for (let alive = true; alive;) { try { process.kill(daemon, 0); await wait(20); } catch (e) { if (errnoCode(e) !== "ESRCH") throw e; alive = false; } }
+    const deadline = Date.now() + 10_000;
+    for (let alive = true; alive;) {
+      try { process.kill(daemon, 0); }
+      catch (e) { if (errnoCode(e) !== "ESRCH") throw e; alive = false; break; }
+      assert.ok(Date.now() < deadline, `daemon ${daemon} still running 10 s after SIGTERM (socket ${existsSync(join(dir, "bridge.sock")) ? "present" : "gone"})`);
+      await wait(20);
+    }
     assert.ok(!existsSync(join(dir, "bridge.sock")));
   };
   t.after(async () => { await stop(); rmSync(dir, { recursive: true, force: true }); });

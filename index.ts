@@ -7,6 +7,7 @@ import { aliasPattern, config } from "./github.ts";
 import type { Job, Route } from "./queue.ts";
 
 const usage = "/bridge enable <alias> <owner/repo> | sessions | inbox | history | pause | resume | status";
+const subcommands = ["enable", "sessions", "inbox", "history", "pause", "resume", "status"] as const;
 const kind = "pi-bridge";
 type Pending = { job: Job; marker: string; started: boolean; mixed: boolean; answer?: string; at: number };
 
@@ -124,7 +125,10 @@ export function attach(pi: ExtensionAPI, dir: string, connect = client) {
     if (event.aborted) active.mixed = true;
     await finish(active);
   });
-  pi.registerCommand("bridge", { description: usage, async handler(args, c) {
+  pi.registerCommand("bridge", { description: usage, getArgumentCompletions(prefix) {
+    const hits = subcommands.filter((value) => value.startsWith(prefix));
+    return hits.length ? hits.map((value) => ({ value, label: value })) : null;
+  }, async handler(args, c) {
     try {
       const [op, alias, repo, extra] = (args.trim() || "status").split(/\s+/);
       if (!existsSync(join(dir, "github.json"))) return c.ui.notify("Not configured: " + join(dir, "github.json") + "\n" + usage, "warning");

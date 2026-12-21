@@ -174,3 +174,14 @@ test("bridge command refuses untrusted sessions and malformed arguments without 
   await emit("session_shutdown");
 });
 
+test("bridge command offers subcommand argument completions", () => {
+  const commands = new Map<string, any>();
+  const api = { on() {}, registerCommand: (name: string, command: any) => commands.set(name, command), sendMessage() {} };
+  attach(api as any, "/tmp/unused");
+  const complete = commands.get("bridge").getArgumentCompletions;
+  assert.deepEqual(complete(""), ["enable", "sessions", "inbox", "history", "pause", "resume", "status"].map((value) => ({ value, label: value })));
+  assert.deepEqual(complete("s"), [{ value: "sessions", label: "sessions" }, { value: "status", label: "status" }]);
+  assert.equal(complete("enable "), null);
+  assert.equal(complete("nope"), null);
+});
+

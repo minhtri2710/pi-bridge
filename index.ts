@@ -1,15 +1,17 @@
 import { existsSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentDir, type ExtensionAPI, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { replaceControlCharacters, stripTerminalSequences } from "@earendil-works/pi-tui";
 import { client } from "./client.ts";
 import { aliasPattern, config } from "./github.ts";
 import type { Job, Route } from "./queue.ts";
 
 const usage = "/bridge enable <alias> <owner/repo> | sessions | inbox | history | pause | resume | status";
+const subcommands = ["enable", "sessions", "inbox", "history", "pause", "resume", "status"] as const;
 const kind = "pi-bridge";
 type Pending = { job: Job; marker: string; started: boolean; mixed: boolean; answer?: string; at: number };
 
-const plain = (value: string) => value.replace(/[\p{Cf}\u0000-\u001f\u007f-\u009f]+/gu, " ").trim();
+const plain = (value: string) => replaceControlCharacters(stripTerminalSequences(value).replace(/\p{Cf}/gu, "\u0000")).trim();
 const MAX_ANSWER = 8000;
 const TRUNCATION_NOTE = "\n… [truncated]";
 
@@ -123,7 +125,10 @@ export function attach(pi: ExtensionAPI, dir: string, connect = client) {
     if (event.aborted) active.mixed = true;
     await finish(active);
   });
-  pi.registerCommand("bridge", { description: usage, async handler(args, c) {
+  pi.registerCommand("bridge", { description: usage, getArgumentCompletions(prefix) {
+    const hits = subcommands.filter((value) => value.startsWith(prefix));
+    return hits.length ? hits.map((value) => ({ value, label: value })) : null;
+  }, async handler(args, c) {
     try {
       const [op, alias, repo, extra] = (args.trim() || "status").split(/\s+/);
       if (!existsSync(join(dir, "github.json"))) return c.ui.notify("Not configured: " + join(dir, "github.json") + "\n" + usage, "warning");

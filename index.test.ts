@@ -88,7 +88,7 @@ test("failed pause RPC leaves session unpaused and active job unmixed, and flatt
   await emit("before_agent_start", { messageType: "custom", message: messages[0] });
   failPause = true;
   await emit("bridge", "pause");
-  assert.ok(notifications.some((m) => m.includes("boom") && !m.includes("\u001b") && !m.includes("\u202e")), JSON.stringify(notifications));
+  assert.ok(notifications.some((m) => m.includes("boom") && !m.includes("\u001b") && !m.includes("[31m") && !m.includes("\u202e")), JSON.stringify(notifications));
   await emit("message_end", { message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "still-sent" }] } });
   await emit("agent_settled", { aborted: false });
   const published: string[] = [];
@@ -172,5 +172,16 @@ test("bridge command refuses untrusted sessions and malformed arguments without 
   await emit("bridge", "enable dev other/repo");
   assert.deepEqual(notices.pop(), ["Error: Repository not configured", "error"]);
   await emit("session_shutdown");
+});
+
+test("bridge command offers subcommand argument completions", () => {
+  const commands = new Map<string, any>();
+  const api = { on() {}, registerCommand: (name: string, command: any) => commands.set(name, command), sendMessage() {} };
+  attach(api as any, "/tmp/unused");
+  const complete = commands.get("bridge").getArgumentCompletions;
+  assert.deepEqual(complete(""), ["enable", "sessions", "inbox", "history", "pause", "resume", "status"].map((value) => ({ value, label: value })));
+  assert.deepEqual(complete("s"), [{ value: "sessions", label: "sessions" }, { value: "status", label: "status" }]);
+  assert.equal(complete("enable "), null);
+  assert.equal(complete("nope"), null);
 });
 

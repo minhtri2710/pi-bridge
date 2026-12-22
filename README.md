@@ -1,61 +1,71 @@
 # pi-bridge
 
-Routes signed GitHub `issue_comment` `/pi <alias> <prompt>` requests from a configured owner to opted-in local Pi TUI sessions and posts the final answer back as a GitHub comment.
+pi-bridge lets you ask your own Pi session for help from a GitHub issue or pull request. You write a comment, Pi does the work on your computer, and the answer comes back as a comment.
 
-Standalone extension with no dependency on `@minhtri2710/pi-durable-shared`. Requires Node `>=22.18.0`.
+![The question Pi asks before a repository may send requests: who may run them, and that answers may be public](docs/images/enable.png)
+
+## What you can do with it
+
+- **Ask from anywhere.** Comment `/pi recipes why does the search test fail?` from your phone.
+- **Choose which session answers.** Each session gets a short name, its *alias*.
+- **Stay in control.** Only your GitHub account is accepted, and you confirm each session once.
+- **Pause at any time.** `/bridge pause` holds new requests.
 
 ## Install
 
+You need Pi 1.11 or newer, Node 22.18 or newer, and a model you are signed in to.
+
 ```sh
-pi install <path to this directory>
+pi install https://github.com/minhtri2710/pi-bridge
 ```
 
-## Configuration
+Restart Pi.
 
-Create `<agent dir>/bridge/` owned by the current user with mode `0700` (not a symlink), and place `github.json` inside it with mode `0600`:
+## Set it up
+
+1. Make the folder `~/.pi/agent/bridge` with permissions `700` (only you can open it).
+2. In it, create `github.json` with permissions `600`:
 
 ```json
 {
   "port": 8787,
   "ownerId": 123456,
-  "repositories": {
-    "owner/repo": 987654
-  },
-  "secret": "<webhook secret, at least 32 characters>",
-  "token": "<GitHub token with issue comment read/write>"
+  "repositories": { "sam/recipe-box": 987654 },
+  "secret": "a random text of at least 32 characters",
+  "token": "a GitHub token that can read and write issue comments"
 }
 ```
 
-- `port`: integer `1`–`65535`; the webhook server binds to `127.0.0.1:<port>` at `POST /github`.
-- `ownerId`: numeric GitHub user ID; only `issue_comment` events with `action: "created"` where both `sender` and `comment.user` are `User` matching `ownerId` are accepted.
-- `repositories`: map of `owner/repo` (case-folded) to numeric GitHub repository ID.
-- `secret`: HMAC-SHA256 webhook secret (`>=32` characters) verified against `x-hub-signature-256` with `timingSafeEqual`.
-- `token`: non-empty GitHub token used to verify the issue ID and post the comment reply.
+The two numbers are GitHub's identifiers: `gh api user --jq .id` for you, and `gh api repos/sam/recipe-box --jq .id` for the repository.
+
+3. On GitHub, add a *webhook* (GitHub's way of calling your computer when something happens) to the repository. Choose the "Issue comments" event, content type `application/json` and the same secret.
+4. pi-bridge listens only on your own computer, at `http://127.0.0.1:8787/github`. You need a tunnel or proxy of your choice that passes GitHub's calls to that address.
+
+## First request
+
+Open Pi in the project, trust it when asked, and type:
+
+```text
+/bridge enable recipes sam/recipe-box
+```
+
+Choose **Yes**. Then comment `/pi recipes summarise this issue` on an issue.
 
 ## Commands
 
-Requires a trusted, saved interactive TUI session (`session_start` reconnects automatically when `github.json` and `bridge.db` exist).
+| Type | What it does |
+| --- | --- |
+| `/bridge enable <alias> <owner/repo>` | Connect this session |
+| `/bridge` or `/bridge status` | Show this session's alias and state |
+| `/bridge sessions` | List connected sessions |
+| `/bridge inbox`, `/bridge history` | Show waiting or past requests |
+| `/bridge pause`, `/bridge resume` | Hold or release requests |
 
-```text
-/bridge enable <alias> <owner/repo> | sessions | inbox | history | pause | resume | status
-```
+## Good to know
 
-- `enable`: binds this session to an alias (`/^[a-z][a-z0-9_-]{0,31}$/`) and configured repository after an interactive confirmation prompt.
-- `sessions`: lists all routes bound to the configured owner (`paused`, `offline`, `idle`, or `busy`).
-- `inbox` / `history`: lists active queued/running/outbox/posting jobs or the last 30 jobs (including reply errors).
-- `pause` / `resume`: pauses or resumes dispatch for this session (pausing marks any in-flight turn as mixed so its reply is withheld).
-- `status`: reports the session's current route and pause state.
+- **Requests use this session's tools and model quota.** Use a session kept for this.
+- **Answers may be public.** They are posted where you asked.
+- **Pi must be open**, in an interactive, saved session.
+- **Some answers are held back**, for example when you type in the session while Pi works on the request.
 
-## Architecture and safety
-
-- **Detached daemon (`daemon.ts` / `client.ts`)**: spawned on demand with a strict environment allowlist (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `https_proxy`, `http_proxy`, `no_proxy`, `TMPDIR`, `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `PATH`) and `umask 0077`. It communicates over `<agent dir>/bridge/bridge.sock` (`POST /v1`, 64 KiB request limit) and stops automatically after 60 seconds idle (with no connected sessions) or when `github.json` changes.
-- **SQLite queue (`queue.ts`)**: owned exclusively by the daemon via `node:sqlite` (`bridge.db`) under an OS-released `BEGIN EXCLUSIVE` lock (`daemon.lock`). Repository and thread content are framed as untrusted data.
-- **Caps and withholding**: prompts and answers are capped at 8,000 characters (answers truncated safely at surrogate boundaries). Turns that are aborted, paused, mixed with other user/custom messages, or fail to start within 30 seconds are withheld. Running/posting jobs interrupted on restart or failed GitHub comment POSTs are marked `uncertain` and never silently repeated.
-- **Webhook limits**: `POST /github` enforces a 1 MiB body limit, `15s` request timeout, `10s` headers timeout, and rejects control/format characters in prompts.
-
-## Develop
-
-```sh
-npm test
-npm run typecheck
-```
+Every setting, limit and safety rule is in the [reference](docs/reference.md).

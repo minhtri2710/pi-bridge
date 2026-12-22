@@ -1,0 +1,55 @@
+# pi-bridge reference
+
+For people who already use pi-bridge and want the details. New here? Start with the [README](../README.md).
+
+## Words used here
+
+- **Alias**: the short name of a connected session: a lowercase letter, then up to 31 lowercase letters, digits, `_` or `-`.
+- **Daemon**: a small background program that receives GitHub's calls and keeps the queue.
+- **Agent dir**: Pi's settings folder, normally `~/.pi/agent`.
+
+## github.json
+
+The folder `<agent dir>/bridge/` must belong to you, have mode `0700` and not be a symlink. `github.json` must have mode `0600`.
+
+- `port`: integer `1`–`65535`; the webhook server binds to `127.0.0.1:<port>` at `POST /github`.
+- `ownerId`: numeric GitHub user ID; only `issue_comment` events with `action: "created"` where both `sender` and `comment.user` are `User` matching `ownerId` are accepted.
+- `repositories`: map of `owner/repo` (case-folded) to numeric GitHub repository ID.
+- `secret`: HMAC-SHA256 webhook secret (`>=32` characters) verified against `x-hub-signature-256` with `timingSafeEqual`.
+- `token`: non-empty GitHub token used to verify the issue ID and post the comment reply.
+
+## Which comments are accepted
+
+A comment must start with `/pi <alias> ` followed by the request. The request is at most 8000 characters and may not contain control or format characters.
+
+## Commands
+
+Commands need a trusted, saved, interactive session. A connected session reconnects by itself when it starts again.
+
+- `enable`: binds this session to an alias (`/^[a-z][a-z0-9_-]{0,31}$/`) and configured repository after an interactive confirmation prompt.
+- `sessions`: lists all routes bound to the configured owner (`paused`, `offline`, `idle`, or `busy`).
+- `inbox` / `history`: lists active queued/running/outbox/posting jobs or the last 30 jobs (including reply errors).
+- `pause` / `resume`: pauses or resumes dispatch for this session (pausing marks any in-flight turn as mixed so its reply is withheld).
+- `status`: reports the session's current route and pause state.
+
+## The daemon
+
+Spawned on demand with a strict environment allowlist (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `https_proxy`, `http_proxy`, `no_proxy`, `TMPDIR`, `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `PATH`) and `umask 0077`. It communicates over `<agent dir>/bridge/bridge.sock` (`POST /v1`, 64 KiB request limit) and stops automatically after 60 seconds idle (with no connected sessions) or when `github.json` changes.
+
+## The queue
+
+Owned exclusively by the daemon via `node:sqlite` (`bridge.db`) under an OS-released `BEGIN EXCLUSIVE` lock (`daemon.lock`). Repository and thread content are framed as untrusted data.
+
+## Limits and held-back answers
+
+Prompts and answers are capped at 8,000 characters (answers truncated safely at surrogate boundaries). Turns that are aborted, paused, mixed with other user/custom messages, or fail to start within 30 seconds are withheld.
+
+Running/posting jobs interrupted on restart or failed GitHub comment POSTs are marked `uncertain` and never silently repeated.
+
+## The webhook
+
+`POST /github` enforces a 1 MiB body limit, `15s` request timeout, `10s` headers timeout, and rejects control/format characters in prompts.
+
+## Working on pi-bridge
+
+Run `npm install --legacy-peer-deps`, then `npm run typecheck` and `npm test`.

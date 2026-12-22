@@ -4,6 +4,7 @@ import { createHmac } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer as httpCreateServer, request as httpRequest } from "node:http";
 import { createServer } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
@@ -19,7 +20,7 @@ const user = { id: 12, type: "User" };
 const payload = { action: "created", sender: user, repository: { full_name: repo, id: 7 }, issue: { number: 4, id: 99 }, comment: { user, id: 123, body: "/pi review inspect" } };
 
 test("simultaneous sessions share one private listener; only signed owner commands reach the bound idle session", async t => {
-  const dir = mkdtempSync(join(process.cwd(), ".test-"));
+  const dir = mkdtempSync(join(tmpdir(), ".test-"));
   const port = createServer().listen(0, "127.0.0.1");
   await new Promise(resolve => port.once("listening", resolve));
   const n = (port.address() as { port: number }).port;
@@ -120,7 +121,7 @@ test("alias collision returns an explicit conflict error", () => {
 });
 
 test("github config lowercases case-insensitive repo names, rejects case collisions, and webhook rejects bidi/format chars", async t => {
-  const dir = mkdtempSync(join(process.cwd(), ".test-"));
+  const dir = mkdtempSync(join(tmpdir(), ".test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, "github.json"), JSON.stringify({ ...settings, port: 7788, repositories: { "Org/Demo": 7 } }), { mode: 0o600 });
   const parsed = config(dir);
@@ -153,7 +154,7 @@ test("daemon rejects missing argv[2], rejects UTF-8 bodies over 65536 bytes, and
   assert.notEqual(missing.code, 0);
   assert.match(missing.stderr, /Usage:/);
 
-  const dir = mkdtempSync(join(process.cwd(), ".test-"));
+  const dir = mkdtempSync(join(tmpdir(), ".test-"));
   const port = createServer().listen(0, "127.0.0.1");
   await new Promise(resolve => port.once("listening", resolve));
   const n = (port.address() as { port: number }).port;
@@ -213,7 +214,7 @@ test("daemon rejects missing argv[2], rejects UTF-8 bodies over 65536 bytes, and
 });
 
 test("client and daemon give a short error for a missing, unreachable, or owner-inaccessible bridge dir", async t => {
-  const root = mkdtempSync(join(process.cwd(), ".test-"));
+  const root = mkdtempSync(join(tmpdir(), ".test-"));
   const noOwner = join(root, "no-owner"), unreadable = join(root, "unreadable");
   t.after(() => { for (const p of [noOwner, unreadable]) chmodSync(p, 0o700); rmSync(root, { recursive: true, force: true }); });
   const file = join(root, "file");
@@ -246,8 +247,8 @@ test("client and daemon give a short error for a missing, unreachable, or owner-
 
 test("daemon rejects non-private or symlinked dir, forwards only allowlisted env vars, and records reply() errors via idempotent ALTER TABLE", async t => {
   const daemonPath = join(process.cwd(), "daemon.ts");
-  const openDir = mkdtempSync(join(process.cwd(), ".test-"));
-  const linkDir = join(process.cwd(), `.test-link-${crypto.randomUUID().slice(0, 8)}`);
+  const openDir = mkdtempSync(join(tmpdir(), ".test-"));
+  const linkDir = join(tmpdir(), `.test-link-${crypto.randomUUID().slice(0, 8)}`);
   t.after(() => { rmSync(linkDir, { force: true }); rmSync(openDir, { recursive: true, force: true }); });
   chmodSync(openDir, 0o755);
   const badPerm = await new Promise<{ code: number | null; stderr: string }>((resolve) => {
@@ -301,7 +302,7 @@ test("daemon rejects non-private or symlinked dir, forwards only allowlisted env
   assert.deepEqual(daemonEnv({ PATH: "/bin", HTTPS_PROXY: undefined, SECRET: "nope" }), { PATH: "/bin" });
 
   // Legacy jobs table without `error` column migrates cleanly and records reply() failure reason in DB, history, and stderr.
-  const dir = mkdtempSync(join(process.cwd(), ".test-"));
+  const dir = mkdtempSync(join(tmpdir(), ".test-"));
   const port = createServer().listen(0, "127.0.0.1");
   await new Promise(resolve => port.once("listening", resolve));
   const n = (port.address() as { port: number }).port;
@@ -345,7 +346,7 @@ test("daemon rejects non-private or symlinked dir, forwards only allowlisted env
 test("errnoCode reads only a string code; assertPrivateDir accepts a 0700 dir; close never spawns a missing daemon", async t => {
   assert.equal(errnoCode(Object.assign(new Error("x"), { code: "ENOENT" })), "ENOENT");
   for (const value of [new Error("x"), { code: 2 }, "ENOENT", null, undefined]) assert.equal(errnoCode(value), undefined);
-  const dir = mkdtempSync(join(process.cwd(), ".test-"));
+  const dir = mkdtempSync(join(tmpdir(), ".test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   chmodSync(dir, 0o700);
   assertPrivateDir(dir);
@@ -355,8 +356,8 @@ test("errnoCode reads only a string code; assertPrivateDir accepts a 0700 dir; c
 });
 
 test("client keeps waiting past 3 s while another daemon holds the lock, and fails fast with the reason when its daemon dies", async t => {
-  const dir = mkdtempSync(join(process.cwd(), ".test-"));
-  const dead = mkdtempSync(join(process.cwd(), ".test-"));
+  const dir = mkdtempSync(join(tmpdir(), ".test-"));
+  const dead = mkdtempSync(join(tmpdir(), ".test-"));
   t.after(() => { rmSync(dir, { recursive: true, force: true }); rmSync(dead, { recursive: true, force: true }); });
 
   // No github.json: the spawned daemon exits 1 at once and the client reports its message.

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { attach, truncateAnswer } from "./index.ts";
@@ -9,7 +10,7 @@ const repo = "owner/code", alias = "dev";
 const github = { ownerId: 17, port: 7788, repositories: { [repo]: 42 }, secret: crypto.randomUUID(), token: crypto.randomUUID() };
 
 test("opt-in is local, idle-only, and survives reload; only the correlated final text is published", async t => {
-  const dir = mkdtempSync(join(process.cwd(), ".test-"));
+  const dir = mkdtempSync(join(tmpdir(), ".test-"));
   const q = queue(join(dir, "bridge.db"), github);
   writeFileSync(join(dir, "github.json"), JSON.stringify(github), { mode: 0o600 });
   let idle = true, confirm = false, trusted = false;
@@ -59,7 +60,7 @@ test("opt-in is local, idle-only, and survives reload; only the correlated final
 });
 
 test("failed pause RPC leaves session unpaused and active job unmixed, and flattens control chars in error notice", async t => {
-  const dir = mkdtempSync(join(process.cwd(), ".test-"));
+  const dir = mkdtempSync(join(tmpdir(), ".test-"));
   const q = queue(join(dir, "bridge.db"), github);
   writeFileSync(join(dir, "github.json"), JSON.stringify(github), { mode: 0o600 });
   const notifications: string[] = [];
@@ -114,7 +115,7 @@ test("truncateAnswer preserves surrogate pairs, appends a truncation indicator, 
   assert.ok(lastCode < 0xd800 || lastCode > 0xdbff, `dangling surrogate: ${lastCode.toString(16)}`);
 
   // End-to-end through attach() and queue.ts (which rejects answers > 8000 code units).
-  const dir = mkdtempSync(join(process.cwd(), ".test-"));
+  const dir = mkdtempSync(join(tmpdir(), ".test-"));
   const q = queue(join(dir, "bridge.db"), github);
   writeFileSync(join(dir, "github.json"), JSON.stringify(github), { mode: 0o600 });
   const ctx = { mode: "tui", cwd: dir, isProjectTrusted: () => true, isIdle: () => true, hasPendingMessages: () => false,
@@ -148,7 +149,7 @@ test("truncateAnswer with a limit below the indicator keeps only the indicator",
 });
 
 test("bridge command refuses untrusted sessions and malformed arguments without connecting", async t => {
-  const dir = mkdtempSync(join(process.cwd(), ".test-"));
+  const dir = mkdtempSync(join(tmpdir(), ".test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, "github.json"), JSON.stringify(github), { mode: 0o600 });
   const notices: [string, string | undefined][] = [];

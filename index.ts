@@ -113,6 +113,7 @@ export function attach(pi: ExtensionAPI, dir: string, connect = client) {
   });
   pi.on("message_start", ({ message }) => {
     if (!active) return;
+    // Hidden messages do not count: extensions add them to ordinary turns (pi-orchestrator's phase note), whose answers are still wanted.
     if (message.role === "user" || (message.role === "custom" && message.display && (message.customType !== kind || (message.details as { marker?: string } | undefined)?.marker !== active.marker))) active.mixed = true;
     if (message.role === "assistant") active.answer = undefined;
   });

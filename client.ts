@@ -8,6 +8,8 @@ import type { Identity, Operation, Response } from "./queue.ts";
 
 /** Longest a client waits for a daemon that is still starting; a daemon that exits is reported at once. */
 export const DAEMON_START_TIMEOUT_MS = 30_000;
+/** How long a session waits for the daemon's reply to one message. */
+export const REPLY_TIMEOUT_MS = 3000;
 /** Daemon exit code meaning another daemon holds daemon.lock and serves the bridge. */
 export const DAEMON_LOCK_HELD = 75;
 
@@ -48,9 +50,9 @@ export function client(dir: string, session: string, cwd: string) {
           try { resolve(JSON.parse(body)); } catch (e) { reject(e); }
         });
       });
-      req.setTimeout(3000, () => req.destroy(new Error("Bridge timeout")));
+      req.setTimeout(REPLY_TIMEOUT_MS, () => req.destroy(new Error("Bridge timeout")));
       req.on("error", reject);
-      req.end(JSON.stringify({ who, action }));
+      req.end(JSON.stringify({ who, action, at: Date.now() }));
     });
   }
   /** Starts a detached daemon with stderr in daemon.log; reason() returns what it wrote since the start. */

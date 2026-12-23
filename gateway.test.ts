@@ -380,3 +380,28 @@ test("client keeps waiting past 3 s while another daemon holds the lock, and fai
   await new Promise<void>(resolve => server.listen(join(dir, "bridge.sock"), resolve));
   assert.deepEqual(await pending, { pid: 1 });
 });
+
+test("a poll its session gave up on, handled when a stalled daemon goes on, takes no request and marks none uncertain", async t => {
+  const dir = mkdtempSync(join(tmpdir(), ".test-"));
+  const port = createServer().listen(0, "127.0.0.1");
+  await new Promise(resolve => port.once("listening", resolve));
+  const n = (port.address() as { port: number }).port;
+  await new Promise(resolve => port.close(resolve));
+  const cfg = { ...settings, port: n };
+  writeFileSync(join(dir, "github.json"), JSON.stringify(cfg), { mode: 0o600 });
+  const q = queue(join(dir, "bridge.db"), cfg);
+  const route = q.command({ session: "A", connection: "seed", cwd: dir }, enable).route!;
+  for (const id of [1, 2, 3]) q.accept({ alias, repo, repoId: 7, comment: id, delivery: String(id), issue: 4, issueId: 99, prompt: "inspect" });
+  q.close();
+  const a = client(dir, "A", dir), poll = { op: "poll", idle: true, route } as const;
+  const pid = (await a({ op: "status" })).pid ?? (await a({ ...poll, idle: false })).pid!;
+  t.after(() => { try { process.kill(pid, "SIGKILL"); } catch {} rmSync(dir, { recursive: true, force: true }); });
+  const states = async () => (await a({ op: "history" })).text!.split("\n").map(line => line.split(" · ").at(-1)).reverse();
+  assert.equal((await a(poll)).job!.id, 1);
+  process.kill(pid, "SIGSTOP");
+  try { await assert.rejects(a(poll), /Bridge timeout/); } finally { process.kill(pid, "SIGCONT"); }
+  await wait(300);
+  assert.deepEqual(await states(), ["running", "queued", "queued"]);
+  assert.equal((await a(poll)).job!.id, 2, "a poll sent now still releases a lost request");
+  assert.deepEqual(await states(), ["uncertain", "running", "queued"]);
+});

@@ -52,8 +52,8 @@ async function main(dir: string | undefined) {
         if (size > 65536) throw new Error("Request too large");
         body += part;
       }
-      const { who, action } = JSON.parse(body);
-      const result = store.command(who, action);
+      const { who, action, at } = JSON.parse(body);
+      const result = store.command(who, action, at);
       last = Date.now();
       res.end(JSON.stringify(result));
     } catch (e) { res.writeHead(400).end(e instanceof Error ? e.message : "Invalid request"); }

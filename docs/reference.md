@@ -44,7 +44,7 @@ Owned exclusively by the daemon via `node:sqlite` (`bridge.db`) under an OS-rele
 
 Prompts and answers are capped at 8,000 characters (answers truncated safely at surrogate boundaries). Turns that are aborted, paused, mixed with a user message, another visible custom message or any pi-background job message (also a hidden one, since it carries a command's output), or fail to start within 30 seconds are withheld. Any other hidden message an extension adds, such as a pi-orchestrator phase note, does not hold the answer back, so the answer may draw on it.
 
-Running/posting jobs interrupted on restart, requests lost on their way to the session and failed GitHub comment POSTs are marked `uncertain` and never silently repeated.
+Running/posting jobs interrupted on restart, requests lost on their way to the session and failed GitHub comment POSTs are marked `uncertain` and never silently repeated. A session waits 3 seconds for the daemon; one that was stalled does not act on the old polls it finds when it goes on.
 
 ## The webhook
 

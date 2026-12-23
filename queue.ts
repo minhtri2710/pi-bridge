@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { REPLY_TIMEOUT_MS } from "./client.ts";
 import { aliasPattern, type Config, type Request } from "./github.ts";
 
 export type Identity = { session: string; connection: string; cwd: string };
@@ -8,6 +9,8 @@ export type Operation = { op: "enable"; alias: string; repo: string; owner: numb
   | { op: "poll"; idle: boolean; route: Route; active?: number } | { op: "finish"; id: number; answer?: string } | { op: "return"; id: number };
 export type Response = { pid?: number; route?: Route; job?: Job; paused?: boolean; text?: string };
 const TTL = 15_000;
+/** A poll this old is not acted on: its session has given up on it, or would before the reply arrives. */
+const STALE_POLL_MS = REPLY_TIMEOUT_MS - 1000;
 const safeError = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/[\p{Cf}\u0000-\u001f\u007f-\u009f]+/gu, " ").trim().slice(0, 500);
 
 /** The daemon is the sole database owner. Only a queued job can start; a lost start or POST is never silently repeated. */
@@ -36,7 +39,8 @@ export function queue(path: string, c: Config) {
       .run(route.session, event.delivery, event.comment, event.issue, event.issueId, event.prompt, Date.now());
     return result.changes ? 202 : 204;
   }
-  function command(who: Identity, action: Operation): Response {
+  /** `at` is when the session sent `action`, by the clock both share. */
+  function command(who: Identity, action: Operation, at = Date.now()): Response {
     expire();
     const { session, connection, cwd } = who;
     if (!session || !connection || !cwd) throw new Error("Missing identity");
@@ -66,6 +70,10 @@ export function queue(path: string, c: Config) {
     if (action.op === "poll") {
       const expected = action.route;
       if (expected.alias !== alias || expected.repo !== repo || expected.repoId !== repoId || expected.owner !== owner) throw new Error("Binding changed; refusing dispatch");
+      if (Date.now() - at >= STALE_POLL_MS) {
+        if (active) active.expires = Date.now() + TTL;
+        return { pid: process.pid, route, paused: Boolean(row.paused) };
+      }
       live.set(session, { connection, expires: Date.now() + TTL, idle: action.idle });
       // The session names the request it works on: a running one it does not name was lost on its way there.
       db.prepare("UPDATE jobs SET state='uncertain' WHERE session=? AND state='running' AND id IS NOT ?").run(session, action.active ?? null);

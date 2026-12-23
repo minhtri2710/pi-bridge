@@ -228,3 +228,35 @@ test("a request whose poll reply was lost becomes uncertain and the next one run
   while (await q.flush(async (_, text) => { published.push(text); })) {}
   assert.deepEqual(published, ["second answer"]);
 });
+
+test("a hidden pi-background message holds the answer back; another extension's hidden note does not", async t => {
+  const dir = mkdtempSync(join(tmpdir(), ".test-"));
+  const q = queue(join(dir, "bridge.db"), github);
+  writeFileSync(join(dir, "github.json"), JSON.stringify(github), { mode: 0o600 });
+  const ctx = { mode: "tui", cwd: dir, isProjectTrusted: () => true, isIdle: () => true, hasPendingMessages: () => false,
+    sessionManager: { getSessionId: () => "session", getSessionFile: () => join(dir, "session") },
+    ui: { notify() {}, setStatus() {}, confirm: async () => true } };
+  const handlers = new Map<string, Function>();
+  const messages: any[] = [];
+  const api = { on: (name: string, handler: Function) => handlers.set(name, handler),
+    registerCommand: (name: string, command: any) => handlers.set(name, command.handler),
+    sendMessage: (message: any) => messages.push(message) };
+  attach(api as any, dir, (_, session, cwd) => {
+    const who = { session, cwd, connection: crypto.randomUUID() };
+    return async action => q.command(who, action);
+  });
+  const emit = (name: string, event: any = {}) => handlers.get(name)!(event, ctx);
+  t.after(async () => { await emit("session_shutdown"); q.close(); rmSync(dir, { recursive: true, force: true }); });
+  await emit("bridge", "enable dev owner/code");
+  for (const [i, customType] of ["background-bash", "pi-orchestrator"].entries()) {
+    assert.equal(q.accept({ alias, repo, repoId: 42, comment: i + 1, delivery: String(i + 1), issue: 7, issueId: 88, prompt: "review" }), 202);
+    await emit("bridge", "resume");
+    await emit("before_agent_start", { messageType: "custom", message: messages[i] });
+    await emit("message_start", { message: { role: "custom", customType, content: "hidden", display: false } });
+    await emit("message_end", { message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: customType }] } });
+    await emit("agent_settled", { aborted: false });
+  }
+  const published: string[] = [];
+  while (await q.flush(async (_, text) => { published.push(text); })) {}
+  assert.deepEqual(published, ["pi-orchestrator"]);
+});

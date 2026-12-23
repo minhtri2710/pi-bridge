@@ -9,6 +9,8 @@ import type { Job, Route } from "./queue.ts";
 const usage = "/bridge enable <alias> <owner/repo> | sessions | inbox | history | pause | resume | status";
 const subcommands = ["enable", "sessions", "inbox", "history", "pause", "resume", "status"] as const;
 const kind = "pi-bridge";
+/** The custom message type of pi-background's notices: they carry a local command's output, also when hidden. */
+const jobNotice = "background-bash";
 type Pending = { job: Job; marker: string; started: boolean; mixed: boolean; answer?: string; at: number };
 
 const plain = (value: string) => replaceControlCharacters(stripTerminalSequences(value).replace(/\p{Cf}/gu, "\u0000")).trim();
@@ -113,8 +115,8 @@ export function attach(pi: ExtensionAPI, dir: string, connect = client) {
   });
   pi.on("message_start", ({ message }) => {
     if (!active) return;
-    // Hidden messages do not count: extensions add them to ordinary turns (pi-orchestrator's phase note), whose answers are still wanted.
-    if (message.role === "user" || (message.role === "custom" && message.display && (message.customType !== kind || (message.details as { marker?: string } | undefined)?.marker !== active.marker))) active.mixed = true;
+    // Other hidden messages do not count: extensions add them to ordinary turns (pi-orchestrator's phase note), whose answers are still wanted.
+    if (message.role === "user" || (message.role === "custom" && (message.display || message.customType === jobNotice) && (message.customType !== kind || (message.details as { marker?: string } | undefined)?.marker !== active.marker))) active.mixed = true;
     if (message.role === "assistant") active.answer = undefined;
   });
   pi.on("message_end", ({ message }) => {

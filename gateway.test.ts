@@ -74,7 +74,7 @@ test("simultaneous sessions share one private listener; only signed owner comman
   assert.equal((await a({ ...poll, idle: false })).job, undefined);
   const job = (await a(poll)).job!;
   assert.deepEqual(job, { id: 1, issue: 4, prompt: "inspect" });
-  assert.equal((await a(poll)).job, undefined);
+  assert.equal((await a({ ...poll, active: job.id })).job, undefined);
   await a({ op: "return", id: job.id });
   assert.deepEqual((await a(poll)).job, job);
   await stop();

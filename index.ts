@@ -56,7 +56,7 @@ export function attach(pi: ExtensionAPI, dir: string, connect = client) {
       await finish(active);
       return;
     }
-    const result = await send({ op: "poll", route: binding, idle: idle(current) });
+    const result = await send({ op: "poll", route: binding, idle: idle(current), active: active?.job.id });
     error = "";
     const job = result.job;
     if (!job) return;

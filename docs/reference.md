@@ -44,7 +44,7 @@ Owned exclusively by the daemon via `node:sqlite` (`bridge.db`) under an OS-rele
 
 Prompts and answers are capped at 8,000 characters (answers truncated safely at surrogate boundaries). Turns that are aborted, paused, mixed with other user/custom messages, or fail to start within 30 seconds are withheld.
 
-Running/posting jobs interrupted on restart or failed GitHub comment POSTs are marked `uncertain` and never silently repeated.
+Running/posting jobs interrupted on restart, requests lost on their way to the session and failed GitHub comment POSTs are marked `uncertain` and never silently repeated.
 
 ## The webhook
 

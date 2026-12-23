@@ -5,7 +5,7 @@ export type Identity = { session: string; connection: string; cwd: string };
 export type Route = { alias: string; repo: string; repoId: number; owner: number };
 export type Job = { id: number; issue: number; prompt: string };
 export type Operation = { op: "enable"; alias: string; repo: string; owner: number; repoId: number } | { op: "pause" | "resume" | "status" | "close" | "inbox" | "history" | "sessions" }
-  | { op: "poll"; idle: boolean; route: Route } | { op: "finish"; id: number; answer?: string } | { op: "return"; id: number };
+  | { op: "poll"; idle: boolean; route: Route; active?: number } | { op: "finish"; id: number; answer?: string } | { op: "return"; id: number };
 export type Response = { pid?: number; route?: Route; job?: Job; paused?: boolean; text?: string };
 const TTL = 15_000;
 const safeError = (e: unknown) => (e instanceof Error ? e.message : String(e)).replace(/[\p{Cf}\u0000-\u001f\u007f-\u009f]+/gu, " ").trim().slice(0, 500);
@@ -67,6 +67,8 @@ export function queue(path: string, c: Config) {
       const expected = action.route;
       if (expected.alias !== alias || expected.repo !== repo || expected.repoId !== repoId || expected.owner !== owner) throw new Error("Binding changed; refusing dispatch");
       live.set(session, { connection, expires: Date.now() + TTL, idle: action.idle });
+      // The session names the request it works on: a running one it does not name was lost on its way there.
+      db.prepare("UPDATE jobs SET state='uncertain' WHERE session=? AND state='running' AND id IS NOT ?").run(session, action.active ?? null);
       if (!row.paused && action.idle) {
         const job = db.prepare(`UPDATE jobs SET state='running' WHERE id=(SELECT min(id) FROM jobs WHERE session=? AND state='queued')
           AND NOT EXISTS(SELECT 1 FROM jobs WHERE session=? AND state='running') RETURNING id,issue,prompt`).get(session, session);

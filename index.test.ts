@@ -186,3 +186,45 @@ test("bridge command offers subcommand argument completions", () => {
   assert.equal(complete("nope"), null);
 });
 
+
+test("a request whose poll reply was lost becomes uncertain and the next one runs; polls during that one leave it running", async t => {
+  const dir = mkdtempSync(join(tmpdir(), ".test-"));
+  const q = queue(join(dir, "bridge.db"), github);
+  writeFileSync(join(dir, "github.json"), JSON.stringify(github), { mode: 0o600 });
+  const notices: string[] = [];
+  const ctx = { mode: "tui", cwd: dir, isProjectTrusted: () => true, isIdle: () => true, hasPendingMessages: () => false,
+    sessionManager: { getSessionId: () => "session", getSessionFile: () => join(dir, "session") },
+    ui: { notify: (msg: string) => notices.push(msg), setStatus() {}, confirm: async () => true } };
+  const handlers = new Map<string, Function>();
+  const messages: any[] = [];
+  const api = { on: (name: string, handler: Function) => handlers.set(name, handler),
+    registerCommand: (name: string, command: any) => handlers.set(name, command.handler),
+    sendMessage: (message: any) => messages.push(message) };
+  let lose = true;
+  attach(api as any, dir, (_, session, cwd) => {
+    const who = { session, cwd, connection: crypto.randomUUID() };
+    return async action => {
+      const result = q.command(who, action);
+      if (lose && result.job) { lose = false; throw new Error("socket hang up"); }
+      return result;
+    };
+  });
+  const emit = (name: string, event: any = {}) => handlers.get(name)!(event, ctx);
+  t.after(async () => { await emit("session_shutdown"); q.close(); rmSync(dir, { recursive: true, force: true }); });
+  await emit("bridge", "enable dev owner/code");
+  for (const id of [1, 2]) assert.equal(q.accept({ alias, repo, repoId: 42, comment: id, delivery: String(id), issue: 7, issueId: 88, prompt: "request " + id }), 202);
+  await emit("bridge", "resume");
+  assert.equal(messages.length, 0);
+  await emit("bridge", "resume");
+  assert.equal(messages.length, 1);
+  assert.match(messages[0].content, /request 2$/);
+  await emit("before_agent_start", { messageType: "custom", message: messages[0] });
+  await emit("bridge", "resume");
+  await emit("bridge", "history");
+  assert.deepEqual(notices.at(-1)!.split("\n").map((line) => line.split(" · ").at(-1)), ["running", "uncertain"]);
+  await emit("message_end", { message: { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "second answer" }] } });
+  await emit("agent_settled", { aborted: false });
+  const published: string[] = [];
+  while (await q.flush(async (_, text) => { published.push(text); })) {}
+  assert.deepEqual(published, ["second answer"]);
+});

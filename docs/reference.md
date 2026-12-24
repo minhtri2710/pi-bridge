@@ -46,6 +46,8 @@ Prompts and answers are capped at 8,000 characters (answers truncated safely at 
 
 Running/posting jobs interrupted on restart, requests lost on their way to the session and failed GitHub comment POSTs are marked `uncertain` and never silently repeated. A session waits 3 seconds for the daemon; one that was stalled does not act on the old polls it finds when it goes on.
 
+Pi refuses `/reload` while a response is running or a compaction is under way. It accepts one once the run has ended, also while other extensions are still handling that end. If the reload closes the bridge before it has started to report the answer, the request is marked `uncertain` and nothing is posted: at that point the bridge cannot tell whether the run was aborted.
+
 ## The webhook
 
 `POST /github` enforces a 1 MiB body limit, `15s` request timeout, `10s` headers timeout, and rejects control/format characters in prompts.

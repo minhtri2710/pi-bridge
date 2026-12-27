@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { closeSync, fstatSync, lstatSync, openSync, readFileSync } from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
@@ -38,9 +38,11 @@ export function client(dir: string, session: string, cwd: string) {
   const socketPath = join(dir, "bridge.sock");
   if (Buffer.byteLength(socketPath) > 103) throw new Error("Bridge socket path too long");
   const who: Identity = { session, connection: crypto.randomUUID(), cwd };
-  function send(action: Operation) {
+  /** `started` is the daemon this client spawned: a reply from another one makes it surplus, and left to boot late it would serve on. */
+  function send(action: Operation, started?: ChildProcess) {
     return new Promise<Response>((resolve, reject) => {
       const req = request({ socketPath, path: "/v1", method: "POST", agent: false }, res => {
+        if (started && Number(res.headers["x-pid"]) !== started.pid) started.kill();
         let body = "";
         res.setEncoding("utf8");
         res.on("data", chunk => { body += chunk; });
@@ -69,14 +71,14 @@ export function client(dir: string, session: string, cwd: string) {
       child.once("exit", (code) => { state.exit = code ?? -1; });
       const spawned = new Promise<void>((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); });
       const reason = () => readFileSync(log).subarray(offset).toString("utf8").replace(/[\p{Cf}\u0000-\u001f\u007f-\u009f]+/gu, " ").trim().slice(0, 500);
-      return { state, spawned, reason };
+      return { child, state, spawned, reason };
     } finally { closeSync(fd); }
   }
   return async (action: Operation) => {
     let daemon: ReturnType<typeof startDaemon> | undefined;
     let deadline = 0;
     for (;;) {
-      try { return await send(action); }
+      try { return await send(action, daemon?.child); }
       catch (e) {
         const code = errnoCode(e);
         if ((code !== "ENOENT" && code !== "ECONNREFUSED") || action.op === "close") throw e;

@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer as httpCreateServer, request as httpRequest } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
 import { assertPrivateDir, client, DAEMON_LOCK_HELD, daemonEnv, errnoCode } from "./client.ts";
 import { config, reply, webhook } from "./github.ts";
@@ -415,3 +415,53 @@ test("a daemon reads its settings only once it holds the lock", async t => {
   t.after(() => { child.kill("SIGKILL"); winner.close(); rmSync(dir, { recursive: true, force: true }); });
   assert.equal(await new Promise(resolve => child.once("exit", resolve)), DAEMON_LOCK_HELD);
 });
+
+/** Starts clients' daemons through a wrapper that records each pid and holds the boot back; the recorded ones are killed afterwards. */
+function lateDaemons(t: TestContext, dir: string, seconds: number) {
+  const node = process.execPath, wrapper = join(dir, "node"), log = join(dir, "pids");
+  writeFileSync(wrapper, `#!/bin/sh\necho $$ >> '${log}'\nsleep ${seconds}\n: > '${join(dir, "booted")}'\nexec '${node}' "$@"\n`, { mode: 0o700 });
+  process.execPath = wrapper;
+  const pids = () => existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean).map(Number) : [];
+  t.after(() => {
+    process.execPath = node;
+    for (const pid of pids()) if (running(pid)) process.kill(pid, "SIGKILL");
+  });
+  return pids;
+}
+
+function running(pid: number) {
+  try { return process.kill(pid, 0); }
+  catch (e) { if (errnoCode(e) !== "ESRCH") throw e; return false; }
+}
+
+async function until(done: () => boolean) {
+  for (const deadline = Date.now() + 10_000; !done(); await wait(20)) assert.ok(Date.now() < deadline, "not within 10 s");
+}
+
+async function freshBridge() {
+  const dir = mkdtempSync(join(tmpdir(), ".test-"));
+  const port = createServer().listen(0, "127.0.0.1");
+  await new Promise(resolve => port.once("listening", resolve));
+  const n = (port.address() as { port: number }).port;
+  await new Promise(resolve => port.close(resolve));
+  writeFileSync(join(dir, "github.json"), JSON.stringify({ ...settings, port: n }), { mode: 0o600 });
+  return dir;
+}
+
+for (const [reply, status] of [["a result", 200], ["a refusal", 400]] as const) {
+  test(`a client that gets ${reply} from another daemon stops the one it started before that one boots`, async t => {
+    const dir = await freshBridge();
+    const winner = new DatabaseSync(join(dir, "daemon.lock"));
+    winner.exec("BEGIN EXCLUSIVE");
+    const server = httpCreateServer((_req, res) => res.writeHead(status).end(JSON.stringify({ text: "from the winner" })));
+    // Registered first: it reads the recorded pids from the directory the next hook removes.
+    const pids = lateDaemons(t, dir, 2);
+    t.after(() => { server.close(); winner.close(); rmSync(dir, { recursive: true, force: true }); });
+    const answered = client(dir, "A", dir)(enable).then(result => result.text, (e: Error) => e.message);
+    await until(() => pids().length > 0);
+    server.listen(join(dir, "bridge.sock"));
+    assert.match((await answered)!, /from the winner/);
+    await until(() => !pids().some(running));
+    assert.ok(!existsSync(join(dir, "booted")), "the surplus daemon went on to boot");
+  });
+}

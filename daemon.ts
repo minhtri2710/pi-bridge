@@ -43,6 +43,8 @@ async function main(dir: string | undefined) {
   });
   let last = Date.now();
   const ipc = createServer(async (req, res) => {
+    // Tells a client whether the daemon it started is the one that serves.
+    res.setHeader("x-pid", process.pid);
     if (req.method !== "POST" || req.url !== "/v1") return res.writeHead(404).end();
     try {
       let body = "", size = 0;

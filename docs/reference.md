@@ -34,7 +34,7 @@ Commands need a trusted, saved, interactive session. A connected session reconne
 
 ## The daemon
 
-Spawned on demand with a strict environment allowlist (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `https_proxy`, `http_proxy`, `no_proxy`, `TMPDIR`, `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `PATH`) and `umask 0077`. It communicates over `<agent dir>/bridge/bridge.sock` (`POST /v1`, 64 KiB request limit) and stops automatically after 60 seconds idle (with no connected sessions) or when `github.json` changes.
+Spawned on demand with a strict environment allowlist (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `https_proxy`, `http_proxy`, `no_proxy`, `TMPDIR`, `SSL_CERT_FILE`, `NODE_EXTRA_CA_CERTS`, `PATH`) and `umask 0077`. It communicates over `<agent dir>/bridge/bridge.sock` (`POST /v1`, 64 KiB request limit) and stops automatically after 60 seconds idle (with no connected sessions) or when `github.json` changes. A daemon reads `github.json` once it holds `daemon.lock`.
 
 ## The queue
 

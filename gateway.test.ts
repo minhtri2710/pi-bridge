@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { setTimeout as wait } from "node:timers/promises";
-import { assertPrivateDir, client, daemonEnv, errnoCode } from "./client.ts";
+import { assertPrivateDir, client, DAEMON_LOCK_HELD, daemonEnv, errnoCode } from "./client.ts";
 import { config, reply, webhook } from "./github.ts";
 import { queue } from "./queue.ts";
 
@@ -404,4 +404,14 @@ test("a poll its session gave up on, handled when a stalled daemon goes on, take
   assert.deepEqual(await states(), ["running", "queued", "queued"]);
   assert.equal((await a(poll)).job!.id, 2, "a poll sent now still releases a lost request");
   assert.deepEqual(await states(), ["uncertain", "running", "queued"]);
+});
+
+test("a daemon reads its settings only once it holds the lock", async t => {
+  const dir = mkdtempSync(join(tmpdir(), ".test-"));
+  const winner = new DatabaseSync(join(dir, "daemon.lock"));
+  winner.exec("BEGIN EXCLUSIVE");
+  writeFileSync(join(dir, "github.json"), "not settings", { mode: 0o600 });
+  const child = spawn(process.execPath, [join(process.cwd(), "daemon.ts"), dir], { stdio: "ignore" });
+  t.after(() => { child.kill("SIGKILL"); winner.close(); rmSync(dir, { recursive: true, force: true }); });
+  assert.equal(await new Promise(resolve => child.once("exit", resolve)), DAEMON_LOCK_HELD);
 });

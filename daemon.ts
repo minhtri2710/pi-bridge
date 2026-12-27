@@ -25,7 +25,6 @@ async function main(dir: string | undefined) {
     console.error((e as Error).message);
     process.exit(1);
   }
-  const settings = config(dir);
   const socket = join(dir, "bridge.sock");
   // An OS-released lock also covers removing a stale socket after a crash.
   const lock = new DatabaseSync(join(dir, "daemon.lock"));
@@ -34,6 +33,7 @@ async function main(dir: string | undefined) {
     if ((e as { errcode?: number }).errcode !== 5) throw e;
     process.exit(DAEMON_LOCK_HELD);
   }
+  const settings = config(dir);
   const store = queue(join(dir, "bridge.db"), settings);
   const hook = createServer(async (req, res) => {
     try {

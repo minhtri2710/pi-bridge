@@ -12,6 +12,8 @@ export const DAEMON_START_TIMEOUT_MS = 30_000;
 export const REPLY_TIMEOUT_MS = 3000;
 /** Daemon exit code meaning another daemon holds daemon.lock and serves the bridge. */
 export const DAEMON_LOCK_HELD = 75;
+/** Two daemons starting at once can both find the lock taken; this long after one did, a client starts another. */
+const DAEMON_RETRY_MS = 1000;
 
 const FORWARDED_ENV = ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "TMPDIR", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "PATH"] as const;
 
@@ -71,7 +73,7 @@ export function client(dir: string, session: string, cwd: string) {
       child.once("exit", (code) => { state.exit = code ?? -1; });
       const spawned = new Promise<void>((resolve, reject) => { child.once("spawn", resolve); child.once("error", reject); });
       const reason = () => readFileSync(log).subarray(offset).toString("utf8").replace(/[\p{Cf}\u0000-\u001f\u007f-\u009f]+/gu, " ").trim().slice(0, 500);
-      return { child, state, spawned, reason };
+      return { child, at: Date.now(), state, spawned, reason };
     } finally { closeSync(fd); }
   }
   return async (action: Operation) => {
@@ -82,9 +84,9 @@ export function client(dir: string, session: string, cwd: string) {
       catch (e) {
         const code = errnoCode(e);
         if ((code !== "ENOENT" && code !== "ECONNREFUSED") || action.op === "close") throw e;
-        if (!daemon) {
+        if (!daemon || (daemon.state.exit === DAEMON_LOCK_HELD && Date.now() - daemon.at >= DAEMON_RETRY_MS)) {
+          deadline ||= Date.now() + DAEMON_START_TIMEOUT_MS;
           daemon = startDaemon();
-          deadline = Date.now() + DAEMON_START_TIMEOUT_MS;
           await daemon.spawned;
         }
         const { exit } = daemon.state;

@@ -465,3 +465,17 @@ for (const [reply, status] of [["a result", 200], ["a refusal", 400]] as const) 
     assert.ok(!existsSync(join(dir, "booted")), "the surplus daemon went on to boot");
   });
 }
+
+test("a client whose daemon found the lock taken starts another when nobody serves", async t => {
+  const dir = await freshBridge();
+  const other = new DatabaseSync(join(dir, "daemon.lock"));
+  other.exec("BEGIN EXCLUSIVE");
+  const pids = lateDaemons(t, dir, 0);
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const pending = client(dir, "A", dir)(enable);
+  pending.catch(() => {});
+  await until(() => pids().length > 0 && !running(pids()[0]!));
+  other.close();
+  const { pid } = await pending;
+  assert.deepEqual(pids().filter(running), [pid]);
+});

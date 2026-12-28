@@ -36,7 +36,7 @@ export function attach(pi: ExtensionAPI, dir: string, connect = client) {
   const matches = (c: ExtensionContext) => trusted(c) && session === c.sessionManager.getSessionId();
   const idle = (c: ExtensionContext) => matches(c) && !paused && !active && c.isIdle() && !c.hasPendingMessages();
   function report(e: unknown) {
-    const message = e instanceof SyntaxError ? "Invalid github.json" : plain(e instanceof Error ? e.message : String(e));
+    const message = plain(e instanceof Error ? e.message : String(e));
     if (error !== message) ctx?.ui.notify("Bridge: " + message, "error");
     error = message;
   }
@@ -166,7 +166,7 @@ export function attach(pi: ExtensionAPI, dir: string, connect = client) {
         if (op === "resume" && result.route) await watch(result.route, false);
         c.ui.notify(result.text ?? (result.route ? [result.route.alias, result.route.repo, result.paused ? "paused" : "enabled"].join(" · ") : usage), "info");
       } else c.ui.notify(usage, "warning");
-    } catch (e) { c.ui.notify(e instanceof SyntaxError ? "Invalid github.json" : plain(String(e)), "error"); }
+    } catch (e) { c.ui.notify(plain(String(e)), "error"); }
   } });
 }
 

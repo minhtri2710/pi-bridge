@@ -260,3 +260,19 @@ test("a hidden pi-background message holds the answer back; another extension's 
   while (await q.flush(async (_, text) => { published.push(text); })) {}
   assert.deepEqual(published, ["pi-orchestrator"]);
 });
+
+test("a garbled reply from the daemon is not blamed on github.json", async t => {
+  const dir = mkdtempSync(join(tmpdir(), ".test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "github.json"), JSON.stringify(github), { mode: 0o600 });
+  const notices: string[] = [];
+  const ctx = { mode: "tui", cwd: dir, isProjectTrusted: () => true,
+    sessionManager: { getSessionId: () => "session", getSessionFile: () => join(dir, "session") },
+    ui: { notify: (msg: string) => notices.push(msg), setStatus() {} } };
+  const handlers = new Map<string, Function>();
+  const api = { on: (name: string, handler: Function) => handlers.set(name, handler),
+    registerCommand: (name: string, command: any) => handlers.set(name, command.handler), sendMessage() {} };
+  attach(api as any, dir, () => async () => JSON.parse("{"));
+  await handlers.get("bridge")!("status", ctx);
+  assert.match(notices.join(), /^SyntaxError: /);
+});

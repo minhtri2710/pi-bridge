@@ -4,6 +4,7 @@ import { request } from "node:http";
 import { join } from "node:path";
 import { setTimeout as wait } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { config } from "./github.ts";
 import type { Identity, Operation, Response } from "./queue.ts";
 
 /** Longest a client waits for a daemon that is still starting; a daemon that exits is reported at once. */
@@ -85,6 +86,8 @@ export function client(dir: string, session: string, cwd: string) {
         const code = errnoCode(e);
         if ((code !== "ENOENT" && code !== "ECONNREFUSED") || action.op === "close") throw e;
         if (!daemon || (daemon.state.exit === DAEMON_LOCK_HELD && Date.now() - daemon.at >= DAEMON_RETRY_MS)) {
+          // Unusable settings would stop the next daemon too: report them instead of starting it.
+          if (daemon) config(dir);
           deadline ||= Date.now() + DAEMON_START_TIMEOUT_MS;
           daemon = startDaemon();
           await daemon.spawned;

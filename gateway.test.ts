@@ -479,3 +479,14 @@ test("a client whose daemon found the lock taken starts another when nobody serv
   const { pid } = await pending;
   assert.deepEqual(pids().filter(running), [pid]);
 });
+
+test("a client whose daemon found the lock taken reports unusable settings instead of starting another", async t => {
+  const dir = mkdtempSync(join(tmpdir(), ".test-"));
+  writeFileSync(join(dir, "github.json"), "not settings", { mode: 0o600 });
+  const winner = new DatabaseSync(join(dir, "daemon.lock"));
+  winner.exec("BEGIN EXCLUSIVE");
+  const pids = lateDaemons(t, dir, 0);
+  t.after(() => { winner.close(); rmSync(dir, { recursive: true, force: true }); });
+  await assert.rejects(client(dir, "A", dir)(enable), SyntaxError);
+  assert.equal(pids().length, 1);
+});

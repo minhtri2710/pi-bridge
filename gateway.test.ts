@@ -487,6 +487,15 @@ test("a client whose daemon found the lock taken reports unusable settings inste
   winner.exec("BEGIN EXCLUSIVE");
   const pids = lateDaemons(t, dir, 0);
   t.after(() => { winner.close(); rmSync(dir, { recursive: true, force: true }); });
-  await assert.rejects(client(dir, "A", dir)(enable), SyntaxError);
+  await assert.rejects(client(dir, "A", dir)(enable), { message: "Invalid github.json" });
   assert.equal(pids().length, 1);
+});
+
+test("a github.json that is not JSON is named as the cause without quoting it, in the client's error and daemon.log", async t => {
+  const dir = mkdtempSync(join(tmpdir(), ".test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "github.json"), '{"token": ghp_TOKENTOKENTOKEN}', { mode: 0o600 });
+  assert.throws(() => config(dir), { message: "Invalid github.json" });
+  await assert.rejects(client(dir, "A", dir)(enable), { message: "Bridge daemon exited with code 1: Invalid github.json" });
+  assert.doesNotMatch(readFileSync(join(dir, "daemon.log"), "utf8"), /ghp_/);
 });

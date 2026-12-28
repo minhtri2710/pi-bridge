@@ -11,7 +11,11 @@ export function config(dir: string): Config {
   const path = join(dir, "github.json");
   const stat = lstatSync(path);
   if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.mode & 0o077) throw new Error("github.json must be a private file (chmod 600)");
-  const c: Config = JSON.parse(readFileSync(path, "utf8"));
+  const text = readFileSync(path, "utf8");
+  let c: Config;
+  // The parser's message quotes the file, which holds the token and the secret.
+  try { c = JSON.parse(text); }
+  catch { throw new Error("Invalid github.json"); }
   if (!id(c.port) || c.port > 65535 || !id(c.ownerId) || typeof c.secret !== "string" || c.secret.length < 32 || typeof c.token !== "string" || !c.token.trim() ||
     !c.repositories || typeof c.repositories !== "object" || Array.isArray(c.repositories) || !Object.keys(c.repositories).length) throw new Error("Invalid github.json settings");
   const repositories: Record<string, number> = {};

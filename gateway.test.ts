@@ -499,3 +499,14 @@ test("a github.json that is not JSON is named as the cause without quoting it, i
   await assert.rejects(client(dir, "A", dir)(enable), { message: "Bridge daemon exited with code 1: Invalid github.json" });
   assert.doesNotMatch(readFileSync(join(dir, "daemon.log"), "utf8"), /ghp_/);
 });
+
+test("config refuses a token no header can carry without quoting it, and keeps every other token as written", t => {
+  const dir = mkdtempSync(join(tmpdir(), ".test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const read = (token: string) => {
+    writeFileSync(join(dir, "github.json"), JSON.stringify({ ...settings, port: 7788, token }), { mode: 0o600 });
+    return config(dir).token;
+  };
+  for (const token of ["ghp_X\nabc", "ghp_X\rabc", "\nghp_X", "ghp_X\0abc", "ghp_X\u0100"]) assert.throws(() => read(token), { message: "Invalid github.json settings" }, JSON.stringify(token));
+  for (const token of ["ghp_X\n", "ghp X\tabc", "ghp_é"]) assert.equal(read(token), token);
+});

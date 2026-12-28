@@ -16,7 +16,7 @@ The folder `<agent dir>/bridge/` must belong to you, have mode `0700` and not be
 - `ownerId`: numeric GitHub user ID; only `issue_comment` events with `action: "created"` where both `sender` and `comment.user` are `User` matching `ownerId` are accepted.
 - `repositories`: map of `owner/repo` (case-folded) to numeric GitHub repository ID.
 - `secret`: HMAC-SHA256 webhook secret (`>=32` characters) verified against `x-hub-signature-256` with `timingSafeEqual`.
-- `token`: non-empty GitHub token used to verify the issue ID and post the comment reply.
+- `token`: non-empty GitHub token, without characters an HTTP header refuses (such as a line break inside it), used to verify the issue ID and post the comment reply.
 
 ## Which comments are accepted
 

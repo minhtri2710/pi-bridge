@@ -18,6 +18,9 @@ export function config(dir: string): Config {
   catch { throw new Error("Invalid github.json"); }
   if (!id(c.port) || c.port > 65535 || !id(c.ownerId) || typeof c.secret !== "string" || c.secret.length < 32 || typeof c.token !== "string" || !c.token.trim() ||
     !c.repositories || typeof c.repositories !== "object" || Array.isArray(c.repositories) || !Object.keys(c.repositories).length) throw new Error("Invalid github.json settings");
+  // A header refuses some characters with an error that quotes the whole token.
+  try { new Headers({ Authorization: "Bearer " + c.token }); }
+  catch { throw new Error("Invalid github.json settings"); }
   const repositories: Record<string, number> = {};
   for (const [repo, n] of Object.entries(c.repositories)) {
     const lower = repo.toLowerCase();

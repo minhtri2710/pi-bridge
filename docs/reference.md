@@ -20,7 +20,7 @@ The folder `<agent dir>/bridge/` must belong to you, have mode `0700` and not be
 
 ## Which comments are accepted
 
-A comment must start with `/pi <alias> ` followed by the request. The request is at most 8000 characters and may not contain control or format characters.
+A comment must start with `/pi <alias> ` followed by the request. The request is at most 8000 characters and may not contain format characters or control characters other than tab, line feed and carriage return.
 
 ## Commands
 
@@ -28,7 +28,7 @@ Commands need a trusted, saved, interactive session. A connected session reconne
 
 - `enable`: binds this session to an alias (`/^[a-z][a-z0-9_-]{0,31}$/`) and configured repository after an interactive confirmation prompt.
 - `sessions`: lists all routes bound to the configured owner (`paused`, `offline`, `idle`, or `busy`).
-- `inbox` / `history`: lists active queued/running/outbox/posting jobs or the last 30 jobs (including reply errors).
+- `inbox` / `history`: lists this session's last 30 queued/running/outbox/posting jobs, or its last 30 jobs in any state, with reply errors.
 - `pause` / `resume`: pauses or resumes dispatch for this session (pausing marks any in-flight turn as mixed so its reply is withheld).
 - `status`: reports the session's current route and pause state.
 
@@ -50,8 +50,8 @@ Pi refuses `/reload` while a response is running or a compaction is under way. I
 
 ## The webhook
 
-`POST /github` enforces a 1 MiB body limit, `15s` request timeout, `10s` headers timeout, and rejects control/format characters in prompts.
+`POST /github` enforces a 1 MiB body limit, `15s` request timeout, `10s` headers timeout, and rejects the characters named under [Which comments are accepted](#which-comments-are-accepted).
 
 ## Working on pi-bridge
 
-Run `npm install --legacy-peer-deps`, then `npm run typecheck` and `npm test`.
+Run `npm install --legacy-peer-deps`, then `npm run typecheck` and `npm test` (the tests need [ripgrep](https://github.com/BurntSushi/ripgrep)).

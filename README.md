@@ -57,7 +57,7 @@ Choose **Yes**. Then comment `/pi recipes summarise this issue` on an issue.
 | --- | --- |
 | `/bridge enable <alias> <owner/repo>` | Connect this session |
 | `/bridge` or `/bridge status` | Show this session's alias and state |
-| `/bridge sessions` | List connected sessions |
+| `/bridge sessions` | List the sessions you enabled, also offline ones |
 | `/bridge inbox`, `/bridge history` | Show waiting or past requests |
 | `/bridge pause`, `/bridge resume` | Hold or release requests |
 

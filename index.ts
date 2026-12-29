@@ -17,13 +17,11 @@ const plain = (value: string) => replaceControlCharacters(stripTerminalSequences
 const MAX_ANSWER = 8000;
 const TRUNCATION_NOTE = "\n… [truncated]";
 
-export function truncateAnswer(text: string, max = MAX_ANSWER): string {
-  if (text.length <= max) return text;
-  let end = Math.max(0, max - TRUNCATION_NOTE.length);
-  if (end > 0) {
-    const code = text.charCodeAt(end - 1);
-    if (code >= 0xd800 && code <= 0xdbff) end--;
-  }
+export function truncateAnswer(text: string): string {
+  if (text.length <= MAX_ANSWER) return text;
+  let end = MAX_ANSWER - TRUNCATION_NOTE.length;
+  const code = text.charCodeAt(end - 1);
+  if (code >= 0xd800 && code <= 0xdbff) end--;
   return text.slice(0, end) + TRUNCATION_NOTE;
 }
 

@@ -102,6 +102,7 @@ test("truncateAnswer preserves surrogate pairs, appends a truncation indicator, 
   assert.equal(truncateAnswer(short), short);
   const exact = "a".repeat(8000);
   assert.equal(truncateAnswer(exact), exact);
+  assert.equal(truncateAnswer("a".repeat(8001)).length, 8000);
 
   // Place a surrogate pair straddling the cut boundary (8000 - 14 = 7986: high at 7985, low at 7986).
   const text = "a".repeat(7985) + "😀" + "b".repeat(50);
@@ -141,11 +142,6 @@ test("truncateAnswer preserves surrogate pairs, appends a truncation indicator, 
   const published: string[] = [];
   while (await q.flush(async (_, answer) => { published.push(answer); })) {}
   assert.deepEqual(published, [cut]);
-});
-
-test("truncateAnswer with a limit below the indicator keeps only the indicator", () => {
-  assert.equal(truncateAnswer("abcdef", 3), "\n… [truncated]");
-  assert.equal(truncateAnswer("a".repeat(8001)).length, 8000);
 });
 
 test("bridge command refuses untrusted sessions and malformed arguments without connecting", async t => {

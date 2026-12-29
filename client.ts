@@ -8,7 +8,7 @@ import { config } from "./github.ts";
 import type { Identity, Operation, Response } from "./queue.ts";
 
 /** Longest a client waits for a daemon that is still starting; a daemon that exits is reported at once. */
-export const DAEMON_START_TIMEOUT_MS = 30_000;
+const DAEMON_START_TIMEOUT_MS = 30_000;
 /** How long a session waits for the daemon's reply to one message. */
 export const REPLY_TIMEOUT_MS = 3000;
 /** Daemon exit code meaning another daemon holds daemon.lock and serves the bridge. */

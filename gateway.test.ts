@@ -322,8 +322,10 @@ test("daemon rejects non-private or symlinked dir, forwards only allowlisted env
   const child = spawn(process.execPath, ["--import", failHook, daemonPath, dir], { stdio: ["ignore", "pipe", "pipe"] });
   t.after(() => { try { child.kill("SIGKILL"); } catch {} rmSync(dir, { recursive: true, force: true }); });
   let stderr = "";
-  child.stderr.on("data", (chunk) => { stderr += String(chunk); });
-  for (let i = 0; i < 100 && !stderr.includes("Bridge reply failed:"); i++) await wait(25);
+  await new Promise<void>((resolve, reject) => {
+    child.stderr.on("data", (chunk) => { stderr += String(chunk); if (/Bridge reply failed:.*\n/.test(stderr)) resolve(); });
+    child.once("close", () => reject(new Error("the daemon exited before reporting the failed reply: " + stderr)));
+  });
   assert.match(stderr, /Bridge reply failed:.*boom.*502/);
   assert.ok(!stderr.includes("\u001b") && !stderr.includes("\u202e"), JSON.stringify(stderr));
   child.kill("SIGTERM");

@@ -10,6 +10,11 @@
   "engines": {
     "node": ">=22.18.0"
   },
+  "files": [
+    "*.ts",
+    "!*.test.ts",
+    "docs/reference.md"
+  ],
   "pi": {
     "extensions": [
       "./index.ts"

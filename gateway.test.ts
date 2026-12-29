@@ -174,7 +174,8 @@ test("daemon rejects missing argv[2], rejects UTF-8 bodies over 65536 bytes, and
     globalThis.fetch = async (_url, init) => {
       if (!init?.method) return Response.json({ id: 99 });
       console.log("POST_STARTED");
-      await new Promise((r) => setTimeout(r, 400));
+      // Held until the daemon is told to stop, then long enough for it to close its servers.
+      await new Promise((r) => process.once("SIGTERM", () => setTimeout(r, 200)));
       return new Response(null, { status: 201 });
     };
   `)}`;

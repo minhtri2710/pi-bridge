@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHmac } from "node:crypto";
+import { once } from "node:events";
 import { chmodSync, existsSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { request as httpRequest } from "node:http";
 import { createServer } from "node:net";
@@ -292,13 +293,14 @@ test("daemon rejects non-private or symlinked dir, forwards only allowlisted env
   t.after(() => { try { child.kill("SIGKILL"); } catch {} rmSync(dir, { recursive: true, force: true }); });
   let stderr = "";
   await new Promise<void>((resolve, reject) => {
-    child.stderr.on("data", (chunk) => { stderr += String(chunk); if (/Bridge reply failed:.*\n/.test(stderr)) resolve(); });
-    child.once("close", () => reject(new Error("the daemon exited before reporting the failed reply: " + stderr)));
+    const late = setTimeout(() => reject(new Error("the daemon did not report the failed reply within 30 s: " + stderr)), 30_000);
+    child.stderr.on("data", (chunk) => { stderr += String(chunk); if (/Bridge reply failed:.*\n/.test(stderr)) { clearTimeout(late); resolve(); } });
+    child.once("close", () => { clearTimeout(late); reject(new Error("the daemon exited before reporting the failed reply: " + stderr)); });
   });
   assert.match(stderr, /Bridge reply failed:.*boom.*502/);
   assert.ok(!stderr.includes("\u001b") && !stderr.includes("\u202e"), JSON.stringify(stderr));
   child.kill("SIGTERM");
-  await new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  await once(child, "exit", { signal: AbortSignal.timeout(30_000) });
   const db = new DatabaseSync(join(dir, "bridge.db"));
   const row = db.prepare("SELECT state, error FROM jobs WHERE id=1").get() as { state: string; error: string };
   db.close();

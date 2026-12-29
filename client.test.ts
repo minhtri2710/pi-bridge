@@ -65,8 +65,9 @@ test("client keeps waiting past 3 s while another daemon holds the lock, and fai
   t.after(() => { rmSync(dir, { recursive: true, force: true }); rmSync(dead, { recursive: true, force: true }); });
 
   // No github.json: the spawned daemon exits 1 at once and the client reports its message.
-  // With the clock stopped no deadline passes, so only the daemon's exit can end the wait.
-  const clock = t.mock.method(Date, "now", () => 0);
+  // The clock stands still for 30 s, so only the daemon's exit can end the wait; then every deadline has passed, and a client that missed the exit gives up.
+  const started = performance.now();
+  const clock = t.mock.method(Date, "now", () => performance.now() - started < 30_000 ? 0 : Number.MAX_SAFE_INTEGER);
   await assert.rejects(client(dead, "A", dead)(enable), /Bridge daemon exited with code 1: .*ENOENT/);
   clock.mock.restore();
 

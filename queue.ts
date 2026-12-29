@@ -18,11 +18,9 @@ export function queue(path: string, c: Config) {
   const db = new DatabaseSync(path);
   db.exec(`CREATE TABLE IF NOT EXISTS routes(session TEXT PRIMARY KEY, cwd TEXT, alias TEXT UNIQUE, repo TEXT, repoId INTEGER, owner INTEGER, paused INTEGER);
     CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY, session TEXT, delivery TEXT UNIQUE, comment INTEGER UNIQUE, issue INTEGER, issueId INTEGER,
-      prompt TEXT, state TEXT, answer TEXT, created INTEGER);
+      prompt TEXT, state TEXT, answer TEXT, created INTEGER, error TEXT);
     CREATE INDEX IF NOT EXISTS inbox ON jobs(session,state,id);
     UPDATE jobs SET state='uncertain' WHERE state IN ('running','posting');`);
-  const jobColumns = db.prepare("PRAGMA table_info(jobs)").all() as { name: string }[];
-  if (!jobColumns.some((col) => col.name === "error")) db.exec("ALTER TABLE jobs ADD COLUMN error TEXT");
   const live = new Map<string, { connection: string; expires: number; idle: boolean }>();
   function detach(session: string) {
     live.delete(session);

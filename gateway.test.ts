@@ -245,7 +245,7 @@ test("client and daemon give a short error for a missing, unreachable, or owner-
   }
 });
 
-test("daemon rejects non-private or symlinked dir, forwards only allowlisted env vars, and records reply() errors via idempotent ALTER TABLE", async t => {
+test("daemon rejects non-private or symlinked dir, forwards only allowlisted env vars, and records reply() errors", async t => {
   const daemonPath = join(process.cwd(), "daemon.ts");
   const openDir = mkdtempSync(join(tmpdir(), ".test-"));
   const linkDir = join(tmpdir(), `.test-link-${crypto.randomUUID().slice(0, 8)}`);
@@ -301,7 +301,7 @@ test("daemon rejects non-private or symlinked dir, forwards only allowlisted env
   );
   assert.deepEqual(daemonEnv({ PATH: "/bin", HTTPS_PROXY: undefined, SECRET: "nope" }), { PATH: "/bin" });
 
-  // Legacy jobs table without `error` column migrates cleanly and records reply() failure reason in DB, history, and stderr.
+  // A failed reply() leaves its reason in the DB, history, and stderr.
   const dir = mkdtempSync(join(tmpdir(), ".test-"));
   const port = createServer().listen(0, "127.0.0.1");
   await new Promise(resolve => port.once("listening", resolve));
@@ -309,13 +309,13 @@ test("daemon rejects non-private or symlinked dir, forwards only allowlisted env
   await new Promise(resolve => port.close(resolve));
   const cfg = { ...settings, port: n };
   writeFileSync(join(dir, "github.json"), JSON.stringify(cfg), { mode: 0o600 });
-  const legacy = new DatabaseSync(join(dir, "bridge.db"));
-  legacy.exec(`CREATE TABLE routes(session TEXT PRIMARY KEY, cwd TEXT, alias TEXT UNIQUE, repo TEXT, repoId INTEGER, owner INTEGER, paused INTEGER);
-    CREATE TABLE jobs(id INTEGER PRIMARY KEY, session TEXT, delivery TEXT UNIQUE, comment INTEGER UNIQUE, issue INTEGER, issueId INTEGER,
-      prompt TEXT, state TEXT, answer TEXT, created INTEGER);
-    INSERT INTO routes VALUES('s', '${dir.replaceAll("'", "''")}', '${alias}', '${repo}', 7, 12, 0);
-    INSERT INTO jobs VALUES(1, 's', 'd1', 1, 4, 99, 'hi', 'outbox', 'reply-fail', ${Date.now()});`);
-  legacy.close();
+  const seed = queue(join(dir, "bridge.db"), cfg);
+  const who = { session: "s", connection: "c", cwd: dir };
+  const route = seed.command(who, enable).route!;
+  seed.accept({ alias, repo, repoId: 7, comment: 1, delivery: "d1", issue: 4, issueId: 99, prompt: "hi" });
+  seed.command(who, { op: "poll", route, idle: true });
+  seed.command(who, { op: "finish", id: 1, answer: "reply-fail" });
+  seed.close();
   const failHook = `data:text/javascript,${encodeURIComponent(`
     globalThis.fetch = async () => { throw new Error("boom\\u001b[31m\\u202e502"); };
   `)}`;
@@ -336,7 +336,7 @@ test("daemon rejects non-private or symlinked dir, forwards only allowlisted env
   assert.ok(!row.error.includes("\u001b") && !row.error.includes("\u202e"));
   const q = queue(join(dir, "bridge.db"), cfg);
   try {
-    const history = q.command({ session: "s", connection: "c", cwd: dir }, { op: "history" }).text!;
+    const history = q.command(who, { op: "history" }).text!;
     assert.match(history, /uncertain · .*boom.*502/);
   } finally {
     q.close();

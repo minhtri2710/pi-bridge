@@ -16,7 +16,7 @@ export function config(dir: string): Config {
   // The parser's message quotes the file, which holds the token and the secret.
   try { c = JSON.parse(text); }
   catch { throw new Error("Invalid github.json"); }
-  if (!id(c.port) || c.port > 65535 || !id(c.ownerId) || typeof c.secret !== "string" || c.secret.length < 32 || typeof c.token !== "string" || !c.token.trim() ||
+  if (!c || !id(c.port) || c.port > 65535 || !id(c.ownerId) || typeof c.secret !== "string" || c.secret.length < 32 || typeof c.token !== "string" || !c.token.trim() ||
     !c.repositories || typeof c.repositories !== "object" || Array.isArray(c.repositories) || !Object.keys(c.repositories).length) throw new Error("Invalid github.json settings");
   // A header refuses some characters with an error that quotes the whole token.
   try { new Headers({ Authorization: "Bearer " + c.token }); }

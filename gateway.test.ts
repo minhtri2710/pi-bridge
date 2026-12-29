@@ -500,6 +500,13 @@ test("a github.json that is not JSON is named as the cause without quoting it, i
   assert.doesNotMatch(readFileSync(join(dir, "daemon.log"), "utf8"), /ghp_/);
 });
 
+test("config names a github.json that holds null as unusable settings", t => {
+  const dir = mkdtempSync(join(tmpdir(), ".test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(join(dir, "github.json"), "null", { mode: 0o600 });
+  assert.throws(() => config(dir), { message: "Invalid github.json settings" });
+});
+
 test("config refuses a token no header can carry without quoting it, and keeps every other token as written", t => {
   const dir = mkdtempSync(join(tmpdir(), ".test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

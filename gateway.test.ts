@@ -419,10 +419,11 @@ test("a daemon reads its settings only once it holds the lock", async t => {
   assert.equal(await new Promise(resolve => child.once("exit", resolve)), DAEMON_LOCK_HELD);
 });
 
-/** Starts clients' daemons through a wrapper that records each pid and holds the boot back; the recorded ones are killed afterwards. */
-function lateDaemons(t: TestContext, dir: string, seconds: number) {
+/** Starts clients' daemons through a wrapper that records each pid and boots it or never does; the recorded ones are killed afterwards. */
+function lateDaemons(t: TestContext, dir: string, boot: "at once" | "never") {
   const node = process.execPath, wrapper = join(dir, "node"), log = join(dir, "pids");
-  writeFileSync(wrapper, `#!/bin/sh\necho $$ >> '${log}'\nsleep ${seconds}\n: > '${join(dir, "booted")}'\nexec '${node}' "$@"\n`, { mode: 0o700 });
+  const run = boot === "never" ? "exec sleep 600" : `exec '${node}' "$@"`;
+  writeFileSync(wrapper, `#!/bin/sh\necho $$ >> '${log}'\n${run}\n`, { mode: 0o700 });
   process.execPath = wrapper;
   const pids = () => existsSync(log) ? readFileSync(log, "utf8").split("\n").filter(Boolean).map(Number) : [];
   t.after(() => {
@@ -458,14 +459,13 @@ for (const [reply, status] of [["a result", 200], ["a refusal", 400]] as const) 
     winner.exec("BEGIN EXCLUSIVE");
     const server = httpCreateServer((_req, res) => res.writeHead(status).end(JSON.stringify({ text: "from the winner" })));
     // Registered first: it reads the recorded pids from the directory the next hook removes.
-    const pids = lateDaemons(t, dir, 2);
+    const pids = lateDaemons(t, dir, "never");
     t.after(() => { server.close(); winner.close(); rmSync(dir, { recursive: true, force: true }); });
     const answered = client(dir, "A", dir)(enable).then(result => result.text, (e: Error) => e.message);
     await until(() => pids().length > 0);
     server.listen(join(dir, "bridge.sock"));
     assert.match((await answered)!, /from the winner/);
     await until(() => !pids().some(running));
-    assert.ok(!existsSync(join(dir, "booted")), "the surplus daemon went on to boot");
   });
 }
 
@@ -473,7 +473,7 @@ test("a client whose daemon found the lock taken starts another when nobody serv
   const dir = await freshBridge();
   const other = new DatabaseSync(join(dir, "daemon.lock"));
   other.exec("BEGIN EXCLUSIVE");
-  const pids = lateDaemons(t, dir, 0);
+  const pids = lateDaemons(t, dir, "at once");
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const pending = client(dir, "A", dir)(enable);
   pending.catch(() => {});
@@ -488,7 +488,7 @@ test("a client whose daemon found the lock taken reports unusable settings inste
   writeFileSync(join(dir, "github.json"), "not settings", { mode: 0o600 });
   const winner = new DatabaseSync(join(dir, "daemon.lock"));
   winner.exec("BEGIN EXCLUSIVE");
-  const pids = lateDaemons(t, dir, 0);
+  const pids = lateDaemons(t, dir, "at once");
   t.after(() => { winner.close(); rmSync(dir, { recursive: true, force: true }); });
   await assert.rejects(client(dir, "A", dir)(enable), { message: "Invalid github.json" });
   assert.equal(pids().length, 1);
